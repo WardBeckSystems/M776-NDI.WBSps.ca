@@ -1,0 +1,9 @@
+{
+  "views": [
+    {"view": "ndi", "minModules": 8, "selectors": {".ndi-tx": 4, ".ndi-rx": 4}}
+  ],
+  "rust": {"crates": ["wbs-ndi"]},
+  "api": [
+    {"path": "/api/ndi", "keys": ["runtime", "sources", "tx", "rx"]}
+  ]
+}
