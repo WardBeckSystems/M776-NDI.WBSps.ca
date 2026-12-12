@@ -55,7 +55,7 @@ function txHtml(t: NdiTx): string {
     <div class="wbs-mod-grp ndi-meter${idle}">${bars(`tx${t.n}`, t.channels)}</div>
     <div class="wbs-mod-grp${idle}" data-title="TAKEN BY" title="NDI receivers taking it">${dotName(t.sending ? `${t.connections} RX` : 'OFF', COLS, '', t.sending && t.connections ? 'green' : 'red')}</div>
     ${rt || !on ? '' : '<div class="wbs-mod-grp ndi-alarm"></div>'}
-    <div class="wbs-mod-does">NDI SEND ${t.n}</div>
+    <div class="wbs-mod-does">NDI OUT ${t.n}</div>
   </section>`;
 }
 
@@ -76,7 +76,7 @@ function rxHtml(r: NdiRx): string {
     <div class="wbs-mod-grp ndi-meter${idle}">${bars(`rx${r.n}`, r.channels)}</div>
     <div class="wbs-mod-grp${idle}" data-title="OUT" title="${esc(`${r.flow}: the MXL flow it writes, for the router and the receivers`)}">${dotName(r.label, COLS, '', r.receiving ? 'green' : 'red')}</div>
     ${rt || !on ? '' : '<div class="wbs-mod-grp ndi-alarm"></div>'}
-    <div class="wbs-mod-does">NDI RECEIVE ${r.n}</div>
+    <div class="wbs-mod-does">NDI IN ${r.n}</div>
   </section>`;
 }
 
