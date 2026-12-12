@@ -80,6 +80,9 @@ impl Default for AudioFrameV3 {
 
 /// NDI_LIB_FOURCC('F','L','T','p'): planar 32-bit float, the only audio the SDK hands out uncompressed.
 pub const FOURCC_FLTP: u32 = (b'F' as u32) | (b'L' as u32) << 8 | (b'T' as u32) << 16 | (b'p' as u32) << 24;
+/// NDI's audio reference: float 1.0 is +4 dBu with 20 dB of headroom above it (the SDK's documented level), where
+/// the MXL pool is SMPTE RP 155, +4 dBu = -20 dBFS (0.1). An NDI sample × NDI_TO_MXL is the MXL sample; out, × 10.
+pub const NDI_TO_MXL: f32 = 0.1;
 /// NDIlib_recv_bandwidth_audio_only
 pub const BANDWIDTH_AUDIO_ONLY: i32 = 10;
 /// NDIlib_recv_color_format_fastest
@@ -313,7 +316,7 @@ unsafe fn planar(f: &AudioFrameV3) -> Option<Audio> {
     let chans = (0..f.no_channels as usize)
         .map(|c| {
             let row = f.p_data.add(c * f.channel_stride_in_bytes as usize) as *const f32;
-            std::slice::from_raw_parts(row, ns).iter().map(|v| *v as f64).collect()
+            std::slice::from_raw_parts(row, ns).iter().map(|v| (*v * NDI_TO_MXL) as f64).collect()
         })
         .collect();
     Some(Audio { rate: f.sample_rate.max(1) as u32, chans })
@@ -342,7 +345,7 @@ impl Sender {
         }
         let mut buf: Vec<f32> = Vec::with_capacity(ns * chans.len());
         for c in chans {
-            buf.extend_from_slice(&c[..ns]);
+            buf.extend(c[..ns].iter().map(|v| v / NDI_TO_MXL));
         }
         let f = AudioFrameV3 {
             sample_rate: rate as i32,
@@ -406,7 +409,8 @@ mod tests {
         let a = unsafe { planar(&f) }.unwrap();
         assert_eq!(a.rate, 48000);
         assert_eq!(a.chans.len(), 2);
-        assert!((a.chans[1][2] + 0.3).abs() < 1e-6);
-        assert!((a.chans[0][0] - 0.1).abs() < 1e-6);
+        // +4 dBu in NDI (1.0) is -20 dBFS in the pool (0.1)
+        assert!((a.chans[1][2] + 0.03).abs() < 1e-6);
+        assert!((a.chans[0][0] - 0.01).abs() < 1e-6);
     }
 }

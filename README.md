@@ -8,6 +8,11 @@ The XTM shows them under **MOIP → NDI**, and the Ward-Beck Audio Tap runs them
 | **NDI SEND 1 … 4** | Each sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`, as wide as the flow and at its rate, planar 32-bit float. SEND is refused while the install profile allows no transmitter. |
 | **NDI RECEIVE 1 … 4** | Each joins one NDI source (audio only: no video is asked for) and writes it into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), as wide as the source and at its rate. The flow is always there, silent until audio comes, so the router and the receivers can patch it. |
 
+## Level
+
+NDI's float 1.0 is +4 dBu (20 dB of headroom above it); the MXL pool is SMPTE RP 155, +4 dBu = −20 dBFS. The
+senders lift by 20 dB and the receivers drop by 20 dB, so a −20 dBFS tone reads +4 dBu in any NDI tool and back.
+
 ## The NDI runtime
 
 Nothing from the NDI SDK is in this repo. The Tap loads the runtime when it starts (`rust/src/ndi.rs`) and binds only
