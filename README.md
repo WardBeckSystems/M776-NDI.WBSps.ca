@@ -163,6 +163,15 @@ Each transmitter gives each NDI receiver that connects its identity, as NDI conn
 Measured 2026-12-13 with the runtime (test `identity_reaches_a_receiver`): a receiver of our own sender got the
 identity 0.9 s after it was made, and the link as `http://127.0.0.1:8467/#ndi`.
 
+## NDI LINE
+
+The NDI key on a COMS coms line (LINE 1 … 4, the M7887 of INTERCOM) puts that line on NDI in one push
+(NDI.WBSps.ca#6): NDI TX n sends `wbs-coms-line<n>` with SEND on, NDI RX n is on, and the line's receiver takes
+`wbs-ndi-rx<n>`. Pushed again, NDI TX n goes off if it still sends the line. COMS does it with `POST /api/coms`
+`{"ndi_line": {"n": 1, "on": true, "source": "<NDI source>"}}`, which posts to `/api/ndi` through the host (no code
+of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused and NDI goes back as it was. See
+[COMS.WBSps.ca](https://github.com/WardBeckSystems/COMS.WBSps.ca#api).
+
 ## Files
 
 | File | Job |
