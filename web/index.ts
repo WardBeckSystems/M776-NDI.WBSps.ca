@@ -15,7 +15,7 @@
  * - SOURCE: the NDI source that it takes. Click it to see each source that the finder hears.
  * - RECEIVE: on = it joins the source (audio only). The lamp is green while audio comes.
  * - OUT: its MXL flow, wbs-ndi-rx<n>, for the router and the receivers. The flow is always there (silence until
- *   audio comes).
+ *   audio comes). Below it, "<n> SLIP" in red when the receiver slipped (only when n > 0).
  *
  * The meters show the flow's channels on the micro POD-22 bars of the transmitters, in pairs.
  */
@@ -77,6 +77,18 @@ function txHtml(t: NdiTx): string {
 }
 
 /**
+ * Gives the slip count of a receiver as a red screen line ("<n> SLIP"), or nothing when it has not slipped.
+ *
+ * Why: a slip is a click in the audio (the buffer went empty or too full). The face shows it only when it happened,
+ * so that a good receiver shows nothing more (NDI.WBSps.ca#2).
+ */
+function slipHtml(r: NdiRx): string {
+  if (!(r.slips > 0)) return '';
+  const tip = `${r.slips} slips since RECEIVE: the buffer (${r.buffer_ms} ms) went empty or too full, or the writer went back to the clock`;
+  return `<span class="ndi-slips" title="${esc(tip)}">${dotName(`${r.slips} SLIP`, COLS, '', 'red')}</span>`;
+}
+
+/**
  * Gives the HTML of one NDI RECEIVE module.
  *
  * Why: the face draws the rack again from the state at each change. Without a Tap, the module is idle (NO TAP).
@@ -96,7 +108,7 @@ function rxHtml(r: NdiRx): string {
         <button type="button" class="wbs-key${r.enable ? ' active' : ''}" data-ndi-receive aria-pressed="${r.enable}"${rt ? '' : ' disabled'} title="${esc(r.enable ? 'Receiving: press to let the source go' : 'Join the source (audio only)')}">RECEIVE</button></div>
     </div>
     <div class="wbs-mod-grp ndi-meter${idle}">${bars(`rx${r.n}`, r.channels)}</div>
-    <div class="wbs-mod-grp${idle}" data-title="OUT" title="${esc(`${r.flow}: the MXL flow it writes, for the router and the receivers`)}">${dotName(r.label, COLS, '', r.receiving ? 'green' : 'red')}</div>
+    <div class="wbs-mod-grp${idle}" data-title="OUT" title="${esc(`${r.flow}: the MXL flow it writes, for the router and the receivers`)}">${dotName(r.label, COLS, '', r.receiving ? 'green' : 'red')}${slipHtml(r)}</div>
     ${rt || !on ? '' : '<div class="wbs-mod-grp ndi-alarm"></div>'}
     <div class="wbs-mod-does">NDI IN ${r.n}</div>
   </section>`;

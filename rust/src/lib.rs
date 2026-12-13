@@ -8,7 +8,7 @@
 //!
 //! This file holds the rack's state, its API and its start. Other files:
 //! - tx.rs: the transmitters (NDI TX 1 … 4).
-//! - rx.rs: the receivers (NDI RX 1 … 4).
+//! - rx.rs: the receivers (NDI RX 1 … 4); fifo.rs: a receiver's buffer, which takes the network's jitter.
 //! - store.rs: the settings in ndi.json.
 //! - ndi.rs: the binding to the NDI runtime; retry.rs: its load, which tries again after a failure.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
@@ -28,6 +28,7 @@
 //!
 //! The Tap keeps the settings in ndi.json beside the log.
 
+mod fifo;
 pub mod ndi;
 mod plugin;
 mod retry;
@@ -101,6 +102,10 @@ struct Rx {
     last: Option<Instant>,
     flow: Option<Arc<MxlFlow>>,
     peak: Vec<f32>,
+    /// The slips since the receiver started: the buffer went empty or too full, or the writer went back to "now".
+    slips: u64,
+    /// The audio in the receiver's buffer, in ms.
+    buffer_ms: u32,
     error: String,
     /// Tells the running thread to stop. Each start replaces it.
     stop: Option<Arc<AtomicBool>>,
@@ -165,7 +170,7 @@ pub fn status() -> Value {
         json!({
             "n": k + 1, "enable": r.enable, "source": r.source, "flow": rx_flow_id(k + 1),
             "label": rx_label(k + 1), "channels": r.channels, "rate": r.rate, "connections": r.connections, "age_s": age,
-            "receiving": r.enable && (0.0..1.0).contains(&age), "dbfs": db(&r.peak), "error": r.error,
+            "slips": r.slips, "buffer_ms": r.buffer_ms, "receiving": r.enable && (0.0..1.0).contains(&age), "dbfs": db(&r.peak), "error": r.error,
         })
     }).collect();
     let sources: Vec<Value> = g.sources.iter().map(|(n, u)| json!({"name": n, "url": u})).collect();

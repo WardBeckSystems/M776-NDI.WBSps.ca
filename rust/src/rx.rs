@@ -5,11 +5,12 @@
 //! Why a separate file: the receiver thread and its flow are one job, apart from the API (lib.rs) and the
 //! transmitters (tx.rs). lib.rs calls `run` from `post` and `start`.
 
+use crate::fifo::Fifo;
 use crate::{ndi, rx_flow_id, rx_label, st};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wbs_mxl::{engine, MxlFlow};
+use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
 use wbs_rackio::{lock, peaks, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 /// Gives the MXL flow of receiver `k` (0 … 3) at `ch` channels and `rate` Hz. It makes a new flow when the width
@@ -54,19 +55,32 @@ pub(crate) fn run(k: usize) {
         r.connections = 0;
         r.peak.clear();
         r.error.clear();
+        r.slips = 0;
+        r.buffer_ms = 0;
     }
     std::thread::Builder::new().name(format!("ndi-rx-{}", k + 1)).spawn(move || worker(k, &stop)).ok();
 }
 
-/// Runs receiver `k` until `stop` is set: it connects to the NDI source and writes each audio frame into the flow.
-/// When no audio comes, it writes silence.
+/// The pacing step: the loop writes when at least 5 ms of samples are due.
 ///
-/// Why: the router and the meters read the flow on the clock. The flow must move also without a source.
+/// Why: the ring moves in small even steps on the clock; the NDI capture waits at most this long for a frame.
+const TICK_MS: u32 = 5;
+
+/// Runs receiver `k` until `stop` is set: it connects to the NDI source and puts each audio frame into its buffer
+/// (fifo.rs). Each 5 ms it writes the due samples from the buffer into the flow, on the TAI clock (silence when the
+/// buffer is empty or no source is set).
+///
+/// Why: the router and the meters read the flow on the clock. The flow must move also without a source, and the
+/// network's jitter must not reach the ring (NDI.WBSps.ca#2).
 fn worker(k: usize, stop: &AtomicBool) {
     let (enable, source) = { let g = lock(st()); (g.rx[k].enable, g.rx[k].source.clone()) };
     // The flow is always there for the router: silence at 48 kHz stereo until a source sets its width and rate.
     let (ch, rate) = { let g = lock(st()); (g.rx[k].channels.max(2), if g.rx[k].rate == 0 { 48000 } else { g.rx[k].rate }) };
     let mut flow = rx_flow(k, ch, rate);
+    let mut fifo = Fifo::new(flow.channel_count, flow.sample_rate);
+    let mut writer = ClockedWriter::default();
+    // The slips of the earlier buffers and writers of this thread (a format change makes new ones).
+    let mut slips_before = 0u64;
     let mut recv: Option<ndi::Receiver> = None;
     let mut quiet = Instant::now();
     let mut counted = Instant::now();
@@ -87,7 +101,7 @@ fn worker(k: usize, stop: &AtomicBool) {
             }
         }
         let got = match &recv {
-            Some(x) => match x.capture(50) {
+            Some(x) => match x.capture(TICK_MS) {
                 Ok(a) => a,
                 Err(ndi::Lost) => {
                     lock(st()).rx[k].error = format!("\"{source}\": connection lost");
@@ -96,7 +110,7 @@ fn worker(k: usize, stop: &AtomicBool) {
                 }
             },
             None => {
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(TICK_MS as u64));
                 None
             }
         };
@@ -104,23 +118,33 @@ fn worker(k: usize, stop: &AtomicBool) {
             let ch = a.chans.len().min(MAX_CHANNELS);
             if ch != flow.channel_count || a.rate != flow.sample_rate {
                 flow = rx_flow(k, ch, a.rate);
+                slips_before += writer.slips + fifo.underruns + fifo.overruns;
+                fifo = Fifo::new(ch, a.rate);
+                writer = ClockedWriter::default();
             }
-            wbs_mxl::write_planar(&flow, &a.chans[..ch]);
+            fifo.push(&a.chans[..ch]);
             let f: Vec<Vec<f32>> = a.chans.iter().take(ch).map(|c| c.iter().map(|v| *v as f32).collect()).collect();
             let mut g = lock(st());
             peaks(&f, &mut g.rx[k].peak);
             g.rx[k].last = Some(Instant::now());
             quiet = Instant::now();
         } else if quiet.elapsed() >= Duration::from_millis(20) {
-            // No audio came: write silence for the time that passed, so that the readers of the flow continue.
-            let n = ((flow.sample_rate as f64 * quiet.elapsed().as_secs_f64()) as usize).min(MAX_BLOCK);
+            // No audio came: the held peaks fall.
             quiet = Instant::now();
-            wbs_mxl::write_planar(&flow, &vec![vec![0.0f64; n]; flow.channel_count]);
             let mut g = lock(st());
-            let held = &mut g.rx[k].peak;
-            for p in held.iter_mut() {
+            for p in g.rx[k].peak.iter_mut() {
                 *p *= 0.9;
             }
+        }
+        // The pacing loop: write the samples that are due on the clock, from the buffer.
+        let now = media_now(flow.sample_rate);
+        let n = writer.due(now, flow.sample_rate).min(MAX_BLOCK);
+        if n >= (flow.sample_rate * TICK_MS / 1000) as usize {
+            let chans = fifo.take(n);
+            writer.write_at(&flow, now, &chans);
+            let mut g = lock(st());
+            g.rx[k].slips = slips_before + writer.slips + fifo.underruns + fifo.overruns;
+            g.rx[k].buffer_ms = (fifo.len() as f64 * 1000.0 / flow.sample_rate as f64).round() as u32;
         }
         if counted.elapsed() >= Duration::from_millis(500) {
             counted = Instant::now();

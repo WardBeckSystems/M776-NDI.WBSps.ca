@@ -30,7 +30,7 @@ NDI RECEIVE (a receiver):
 |---|---|
 | SOURCE | The NDI source that it takes. Click it to see each source that the finder hears. A source that is not heard shows `(NOT HEARD)`. A pick turns RECEIVE on; `NO SOURCE` turns it off. |
 | RECEIVE | Joins the source and lets it go. The lamp is green while audio comes (a frame in the last 1 s) and red on an error. |
-| OUT | The MXL flow that it writes (`NDI RX <n>`, id `wbs-ndi-rx<n>`). Green while audio comes. |
+| OUT | The MXL flow that it writes (`NDI RX <n>`, id `wbs-ndi-rx<n>`). Green while audio comes. Below it, `<n> SLIP` in red after a slip (only when there was one). |
 | Meter | One micro POD-22 bar for each channel (max. 8), in pairs. |
 
 Without the NDI runtime, each module shows the yellow **NO NDI** alarm, and SEND and RECEIVE do not operate.
@@ -46,6 +46,28 @@ Without the Tap, each module shows **NO TAP**.
 - The MXL pool uses SMPTE RP 155: +4 dBu = −20 dBFS.
 - The senders add 20 dB, and the receivers remove 20 dB (`NDI_TO_MXL` = 0.1 in `rust/src/ndi.rs`).
 - Thus a −20 dBFS tone in the MXL pool reads +4 dBu in each NDI tool, and comes back at −20 dBFS.
+
+## The receive buffer
+
+A receiver does not write each NDI frame into the ring when it arrives. The network's jitter would then go into the
+ring. The receiver writes on the clock, as the AES67 receivers do (NDI.WBSps.ca#2):
+
+- Each frame goes into a buffer (`rust/src/fifo.rs`) when it arrives.
+- Each 5 ms, the receiver writes the samples that are due on the TAI media clock from the buffer into the flow. It
+  writes at a running cursor (`wbs_mxl::ClockedWriter` in `utils/mxl`, the same rule as `apps/receivers`).
+- The buffer fills to its target before it gives audio: the largest frame + 40 ms (`JITTER_S`). Thus it absorbs a
+  network delay that swings ±15 ms. Until then, and with no source, the receiver writes silence.
+
+A slip is one of these. `GET /api/ndi` gives the count since RECEIVE as `rx[n].slips`, and the buffer fill as
+`rx[n].buffer_ms`:
+
+| Slip | When | What the receiver does |
+|---|---|---|
+| Underrun | The buffer goes empty while audio comes (the source is slow, or the network stalled) | Writes silence, and fills to its target again |
+| Overrun | The buffer goes 100 ms above its target (`HEADROOM_S`; the source is fast) | Drops the oldest samples down to the target |
+| Re-anchor | The cursor is more than 100 ms from "now" (the thread stalled) | Goes back to "now" |
+
+A good receiver shows 0 slips. A source whose clock is not locked to the Tap's clock slips from time to time.
 
 ## The NDI runtime
 
@@ -84,7 +106,7 @@ POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 | `runtime` | `loaded`, `version`, `path` of the library, `error` (the reason when it did not load) |
 | `sources` | Each NDI source that the finder hears: `name`, `url` |
 | `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error` |
-| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `receiving`, `dbfs[]`, `error` |
+| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error` |
 | `refused` | The reason when the install profile allows no transmitter, else `null` |
 
 `POST` fields (each POST changes one `tx` or one `rx`, or one of each; the reply is the `GET` reply):

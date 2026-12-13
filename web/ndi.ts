@@ -22,6 +22,10 @@ export interface NdiTx {
 export interface NdiRx {
   n: number; enable: boolean; source: string; flow: string; label: string; channels: number; rate: number;
   connections: number; age_s: number; receiving: boolean; dbfs: number[]; error: string;
+  /** The slips since RECEIVE: the buffer went empty or too full, or the writer went back to "now" (NDI#2). */
+  slips: number;
+  /** The audio in the receiver's buffer, in ms (20 … 140; it changes all the time). */
+  buffer_ms: number;
 }
 /** One NDI source that the finder hears. Why: the SOURCE list shows these. */
 export interface NdiSource { name: string; url: string }
@@ -42,7 +46,7 @@ export const fresh = (): Ndi => ({
   runtime: { loaded: false, version: '', path: '', error: '' },
   sources: [],
   tx: Array.from({ length: SLOTS }, (_, k) => ({ n: k + 1, enable: false, name: `WBS NDI ${k + 1}`, src: '', src_label: '', channels: 0, rate: 0, connections: 0, dbfs: [], sending: false, error: '' })),
-  rx: Array.from({ length: SLOTS }, (_, k) => ({ n: k + 1, enable: false, source: '', flow: `wbs-ndi-rx${k + 1}`, label: `NDI RX ${k + 1}`, channels: 0, rate: 0, connections: 0, age_s: -1, receiving: false, dbfs: [], error: '' })),
+  rx: Array.from({ length: SLOTS }, (_, k) => ({ n: k + 1, enable: false, source: '', flow: `wbs-ndi-rx${k + 1}`, label: `NDI RX ${k + 1}`, channels: 0, rate: 0, connections: 0, age_s: -1, receiving: false, dbfs: [], error: '', slips: 0, buffer_ms: 0 })),
   refused: null,
 });
 
@@ -85,8 +89,9 @@ class NdiState {
       if (this.online) { this.online = false; this.a = fresh(); this.shape = ''; this.emit(); }
       return;
     } finally { this.busy = false; }
-    // The shape is the reply without the levels. The face draws the rack again only when the shape changes.
-    const shape = JSON.stringify(this.a, (k, v) => (k === 'dbfs' || k === 'age_s' ? undefined : v));
+    // The shape is the reply without the levels and the buffer fill. The face draws the rack again only when the
+    // shape changes.
+    const shape = JSON.stringify(this.a, (k, v) => (k === 'dbfs' || k === 'age_s' || k === 'buffer_ms' ? undefined : v));
     if (shape !== this.shape) { this.shape = shape; this.emit(); }
     this.meters.forEach((cb) => cb());
   }

@@ -14,3 +14,4 @@
 .ndi-lamp.bad { background: #ef4444; box-shadow: 0 0 6px #dc2626; }
 .ndi-meter { flex: 1 1 0; min-height: 0; display: flex; }
 .ndi-meter .ndi-bars { height: auto; min-height: 52px; }
+.ndi-slips { display: block; margin-top: 2px; }

@@ -12,7 +12,7 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 
 | Check | What it checks |
 |---|---|
-| `cargo test -p wbs-ndi` | The sizes and offsets of the SDK's C structures. The planar read of each channel, and the level change (NDI 1.0 = MXL 0.1). The slot numbers 1 … 4 of a POST. The devices list (4 transmitters, 4 receivers). The 4 parameters of each slot. |
+| `cargo test -p wbs-ndi` | The sizes and offsets of the SDK's C structures. The planar read of each channel, and the level change (NDI 1.0 = MXL 0.1). The slot numbers 1 … 4 of a POST. The devices list (4 transmitters, 4 receivers). The 4 parameters of each slot. The receive buffer: 5 ms frames whose network delay swings ±15 ms go into the ring without a gap or a slip; an underrun and an overrun each count one slip (`fifo.rs`). |
 | The XTM, headless, on MOIP → NDI | 8 modules: 4 `.ndi-tx` and 4 `.ndi-rx` |
 | `GET /api/ndi` (only when the Tap answers) | The keys `runtime`, `sources`, `tx`, `rx` |
 
@@ -34,6 +34,8 @@ You need the NDI runtime (see [README.md](README.md#the-ndi-runtime)).
 7. Runtime installed later: start the Tap with `WBS_NDI_LIB=/nonexistent` and the runtime renamed or removed.
    `GET /api/ndi` gives `.runtime.loaded` false. Put the runtime back. The next `GET /api/ndi` gives
    `.runtime.loaded` true, and within 35 s `.sources` fills. No restart.
+8. Receive buffer: with NDI RECEIVE 1 on the tone of step 3, open MXL Explorer on `wbs-ndi-rx1`. Make sure that the
+   tone has no clicks, and that `GET /api/ndi` → `.rx[0].slips` stays 0 for 5 min (`.rx[0].buffer_ms` 40 … 140).
 
 Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI SEND 1 came back
 on NDI RECEIVE 1 at the same level.
