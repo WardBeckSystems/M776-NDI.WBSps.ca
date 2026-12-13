@@ -3,7 +3,6 @@
    Why a separate file: the face's layout only. The materials and the ink come from the theme tokens.
    The meters use the micro POD-22 bars of the transmitters (.rc-tx-bars). */
 .ndi-mod { gap: 4px; }
-.ndi-mod .dm-name { max-width: none; }
 .ndi-screen { display: block; cursor: pointer; }
 .ndi-screen:is(:hover, :focus-visible) { outline: 1px solid rgba(255, 59, 47, 0.55); outline-offset: 1px; }
 .ir-idle .ndi-screen { cursor: default; outline: none; }
