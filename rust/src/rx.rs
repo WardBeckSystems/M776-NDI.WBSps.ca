@@ -3,7 +3,8 @@
 //! wbs-ndi-rx<n>.
 //!
 //! Why a separate file: the receiver thread and its flow are one job, apart from the API (lib.rs) and the
-//! transmitters (tx.rs). lib.rs calls `run` from `post` and `start`.
+//! transmitters (tx.rs). lib.rs calls `run` from `post` and `start`. Each 500 ms the thread sends the receiver's
+//! tally upstream (tally.rs sets it: PROGRAM while the flow is routed live).
 
 use crate::fifo::Fifo;
 use crate::{ndi, rx_flow_id, rx_label, st};
@@ -82,6 +83,8 @@ fn worker(k: usize, stop: &AtomicBool) {
     // The slips of the earlier buffers and writers of this thread (a format change makes new ones).
     let mut slips_before = 0u64;
     let mut recv: Option<ndi::Receiver> = None;
+    // The tally that went upstream on this receiver (None: not sent yet; a new receiver sends again).
+    let mut sent: Option<ndi::Tally> = None;
     let mut quiet = Instant::now();
     let mut counted = Instant::now();
     let mut tries = Instant::now() - Duration::from_secs(10);
@@ -95,6 +98,7 @@ fn worker(k: usize, stop: &AtomicBool) {
                         wbs_log::info("ndi", &format!("NDI RX {}: receiving NDI \"{source}\" into {}", k + 1, rx_flow_id(k + 1)));
                         lock(st()).rx[k].error.clear();
                         recv = Some(x);
+                        sent = None;
                     }
                     None => lock(st()).rx[k].error = format!("could not receive \"{source}\""),
                 },
@@ -148,6 +152,14 @@ fn worker(k: usize, stop: &AtomicBool) {
         }
         if counted.elapsed() >= Duration::from_millis(500) {
             counted = Instant::now();
+            let want = lock(st()).rx[k].tally;
+            if let Some(x) = &recv {
+                // The SDK keeps the tally and sends it again on each connect, so only a change goes out.
+                if sent != Some(want) {
+                    x.set_tally(want);
+                    sent = Some(want);
+                }
+            }
             lock(st()).rx[k].connections = recv.as_ref().map_or(0, |x| x.connections());
         }
     }

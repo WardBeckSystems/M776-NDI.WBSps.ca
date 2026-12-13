@@ -11,6 +11,8 @@
 //! - rx.rs: the receivers (NDI RX 1 … 4); fifo.rs: a receiver's buffer, which takes the network's jitter.
 //! - store.rs: the settings in ndi.json.
 //! - ndi.rs: the binding to the NDI runtime; retry.rs: its load, which tries again after a failure.
+//! - tally.rs: the NDI tallies: tx[n].tally, the IS-07 tallies ndi/tx<n>/program and /preview, program/<flow>, and
+//!   the tally that each receiver sends upstream while its flow is routed live.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 //!
 //! The modules:
@@ -23,6 +25,7 @@
 //!
 //! API:
 //! - GET  /api/ndi: {runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...], refused}
+//!   (tx[n].tally {program, preview}: what the transmitter's receivers say; rx[n].tally: what the receiver sends up)
 //! - POST /api/ndi: {"tx": {"n": 1, "enable": true, "src": "<flow id>", "name": "WBS NDI 1"}}
 //! - POST /api/ndi: {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 //!
@@ -34,6 +37,7 @@ mod plugin;
 mod retry;
 mod rx;
 mod store;
+mod tally;
 mod tx;
 pub use plugin::plug;
 
@@ -84,6 +88,10 @@ struct Tx {
     connections: i32,
     peak: Vec<f32>,
     error: String,
+    /// The tally that the transmitter's NDI receivers send (tally.rs).
+    tally: ndi::Tally,
+    /// `tally` went out to the tally store at least once (tally.rs publishes only a change).
+    tally_set: bool,
     /// Tells the running thread to stop. Each start replaces it.
     stop: Option<Arc<AtomicBool>>,
 }
@@ -107,6 +115,8 @@ struct Rx {
     /// The audio in the receiver's buffer, in ms.
     buffer_ms: u32,
     error: String,
+    /// The tally that the receiver sends upstream: PROGRAM while its flow is routed live (tally.rs).
+    tally: ndi::Tally,
     /// Tells the running thread to stop. Each start replaces it.
     stop: Option<Arc<AtomicBool>>,
 }
@@ -161,7 +171,7 @@ pub fn status() -> Value {
     let refused = wbs_common::profile::refuse_transmit();
     let tx: Vec<Value> = g.tx.iter().enumerate().map(|(k, t)| json!({
         "n": k + 1, "enable": t.enable, "name": t.name, "src": t.src, "src_label": t.src_label,
-        "channels": t.channels, "rate": t.rate, "connections": t.connections, "dbfs": db(&t.peak),
+        "channels": t.channels, "rate": t.rate, "connections": t.connections, "dbfs": db(&t.peak), "tally": tally::json(t.tally),
         "sending": t.enable && refused.is_none() && t.error.is_empty() && t.channels > 0,
         "error": refused.clone().filter(|_| t.enable).unwrap_or_else(|| t.error.clone()),
     })).collect();
@@ -170,7 +180,7 @@ pub fn status() -> Value {
         json!({
             "n": k + 1, "enable": r.enable, "source": r.source, "flow": rx_flow_id(k + 1),
             "label": rx_label(k + 1), "channels": r.channels, "rate": r.rate, "connections": r.connections, "age_s": age,
-            "slips": r.slips, "buffer_ms": r.buffer_ms, "receiving": r.enable && (0.0..1.0).contains(&age), "dbfs": db(&r.peak), "error": r.error,
+            "slips": r.slips, "buffer_ms": r.buffer_ms, "receiving": r.enable && (0.0..1.0).contains(&age), "dbfs": db(&r.peak), "error": r.error, "tally": tally::json(r.tally),
         })
     }).collect();
     let sources: Vec<Value> = g.sources.iter().map(|(n, u)| json!({"name": n, "url": u})).collect();
@@ -329,6 +339,8 @@ pub fn start() {
         wbs_log::info("ndi", &e);
     }
     run_finder();
+    tally::publish_all();
+    tally::run();
     for k in 0..SLOTS {
         tx::run(k);
         rx::run(k);

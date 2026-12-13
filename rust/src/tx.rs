@@ -2,9 +2,9 @@
 //! The transmitters (NDI TX 1 … 4): each reads one MXL flow and sends it as an NDI audio source.
 //!
 //! Why a separate file: the transmitter thread is one job, apart from the API (lib.rs) and the receivers (rx.rs).
-//! lib.rs calls `run` from `post` and `start`.
+//! lib.rs calls `run` from `post` and `start`. Each 500 ms the thread reads the sender's tally for tally.rs.
 
-use crate::{ndi, st};
+use crate::{ndi, st, tally};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,8 +28,12 @@ pub(crate) fn run(k: usize) {
         t.error.clear();
         if !enable || src.is_empty() {
             t.channels = 0;
-            return;
         }
+    }
+    // A new sender (or none) has no tally yet.
+    tally::tx_tally(k, ndi::Tally::default());
+    if !enable || src.is_empty() {
+        return;
     }
     std::thread::Builder::new().name(format!("ndi-tx{}", k + 1)).spawn(move || worker(k, &stop)).ok();
 }
@@ -48,7 +52,9 @@ fn worker(k: usize, stop: &AtomicBool) {
     while !stop.load(Ordering::Acquire) {
         // The install profile allows no transmitter: the thread removes the sender and keeps `enable`.
         if wbs_common::profile::refuse_transmit().is_some() {
-            sender = None;
+            if sender.take().is_some() {
+                tally::tx_tally(k, ndi::Tally::default());
+            }
             std::thread::sleep(Duration::from_millis(250));
             continue;
         }
@@ -93,6 +99,15 @@ fn worker(k: usize, stop: &AtomicBool) {
                 },
             }
         }
+        // Each 500 ms: the receivers that take the sender, and their tally (also while the input is still).
+        if let Some(s) = &sender {
+            if counted.elapsed() >= Duration::from_millis(500) {
+                counted = Instant::now();
+                let (c, t) = (s.connections(), s.tally());
+                lock(st()).tx[k].connections = c;
+                tally::tx_tally(k, t);
+            }
+        }
         let Some(head) = x.head() else {
             r = None;
             continue;
@@ -112,12 +127,7 @@ fn worker(k: usize, stop: &AtomicBool) {
         cursor = (cursor + a) % len;
         if let Some(s) = &sender {
             s.send(x.rate(), &block);
-            let mut g = lock(st());
-            peaks(&block, &mut g.tx[k].peak);
-            if counted.elapsed() >= Duration::from_millis(500) {
-                counted = Instant::now();
-                g.tx[k].connections = s.connections();
-            }
+            peaks(&block, &mut lock(st()).tx[k].peak);
         }
     }
 }

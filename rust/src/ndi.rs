@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The binding to the NDI® runtime: the finder, the audio receiver and the audio sender.
+//! The binding to the NDI® runtime: the finder, the audio receiver and the audio sender, and their tally.
 //!
 //! Why a separate file: this is the only file that calls the NDI SDK. The Tap loads the runtime at run time. It
 //! never links it and this repo never ships it. No SDK file is in this repo. The user installs the NDI runtime or
@@ -89,6 +89,17 @@ pub struct AudioFrameV3 {
     pub timestamp: i64,
 }
 
+/// NDIlib_tally_t: the tally of a source: on program (red), on preview (green).
+///
+/// Why: a sender reads the tally that its receivers send (NDI Studio Monitor, a vision mixer), and a receiver sends
+/// its own tally upstream (NDI.WBSps.ca#4).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub on_program: bool,
+    pub on_preview: bool,
+}
+
 impl Default for AudioFrameV3 {
     /// Gives an empty frame: all numbers 0, all pointers null.
     ///
@@ -144,10 +155,12 @@ pub struct Ndi {
     recv_capture_v3: unsafe extern "C" fn(Inst, *mut c_void, *mut AudioFrameV3, *mut c_void, u32) -> i32,
     recv_free_audio_v3: unsafe extern "C" fn(Inst, *const AudioFrameV3),
     recv_get_no_connections: unsafe extern "C" fn(Inst) -> i32,
+    recv_set_tally: unsafe extern "C" fn(Inst, *const Tally) -> bool,
     send_create: unsafe extern "C" fn(*const SendCreate) -> Inst,
     send_destroy: unsafe extern "C" fn(Inst),
     send_send_audio_v3: unsafe extern "C" fn(Inst, *const AudioFrameV3),
     send_get_no_connections: unsafe extern "C" fn(Inst, u32) -> i32,
+    send_get_tally: unsafe extern "C" fn(Inst, *mut Tally, u32) -> bool,
 }
 
 // The SDK's calls are thread safe. Here, one thread at a time uses each instance, as the SDK asks.
@@ -226,10 +239,12 @@ impl Ndi {
             recv_capture_v3: sym!(b"NDIlib_recv_capture_v3\0"),
             recv_free_audio_v3: sym!(b"NDIlib_recv_free_audio_v3\0"),
             recv_get_no_connections: sym!(b"NDIlib_recv_get_no_connections\0"),
+            recv_set_tally: sym!(b"NDIlib_recv_set_tally\0"),
             send_create: sym!(b"NDIlib_send_create\0"),
             send_destroy: sym!(b"NDIlib_send_destroy\0"),
             send_send_audio_v3: sym!(b"NDIlib_send_send_audio_v3\0"),
             send_get_no_connections: sym!(b"NDIlib_send_get_no_connections\0"),
+            send_get_tally: sym!(b"NDIlib_send_get_tally\0"),
             path: path.clone(),
             _lib: lib,
         };
@@ -380,6 +395,14 @@ impl Receiver {
     pub fn connections(&self) -> i32 {
         lib().map(|n| unsafe { (n.recv_get_no_connections)(self.0) }).unwrap_or(0)
     }
+
+    /// Sends the tally `t` upstream, to the source. Gives false while the receiver is not connected.
+    ///
+    /// Why: rx.rs sends PROGRAM while wbs-ndi-rx<n> is routed live, so that the source's own tally lights. The SDK
+    /// keeps the value and sends it again when the receiver connects.
+    pub fn set_tally(&self, t: Tally) -> bool {
+        lib().is_ok_and(|n| unsafe { (n.recv_set_tally)(self.0, &t) })
+    }
 }
 
 impl Drop for Receiver {
@@ -463,6 +486,18 @@ impl Sender {
     pub fn connections(&self) -> i32 {
         lib().map(|n| unsafe { (n.send_get_no_connections)(self.0, 0) }).unwrap_or(0)
     }
+
+    /// Gives the tally that the receivers of this sender send now (program, preview). It does not wait.
+    ///
+    /// Why: tx.rs reads it each 500 ms for GET /api/ndi and the IS-07 tallies.
+    pub fn tally(&self) -> Tally {
+        let mut t = Tally::default();
+        if let Ok(n) = lib() {
+            // Timeout 0: the SDK fills the current tally at once; its bool only tells if the tally changed.
+            unsafe { (n.send_get_tally)(self.0, &mut t, 0) };
+        }
+        t
+    }
 }
 
 impl Drop for Sender {
@@ -492,6 +527,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(RecvCreateV3, p_ndi_recv_name), 32);
         assert_eq!(std::mem::size_of::<SendCreate>(), 24);
         assert_eq!(std::mem::size_of::<FindCreate>(), 24);
+        assert_eq!(std::mem::size_of::<Tally>(), 2);
         assert_eq!(FOURCC_FLTP, 0x7054_4C46);
     }
 
@@ -514,6 +550,34 @@ mod tests {
         // +4 dBu in NDI (1.0) is −20 dBFS in the pool (0.1).
         assert!((a.chans[1][2] + 0.03).abs() < 1e-6);
         assert!((a.chans[0][0] - 0.01).abs() < 1e-6);
+    }
+
+    /// Checks the tally both ways with the real runtime: a receiver of our own sender sends PROGRAM, and the sender
+    /// reads it (as NDI Studio Monitor does to a transmitter). Skipped when the NDI SDK is not in $HOME.
+    #[test]
+    fn tally_loops_back_from_a_receiver() {
+        let Some(h) = std::env::var_os("HOME") else { return };
+        if !std::path::Path::new(&format!("{}/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", h.to_string_lossy())).exists() || lib().is_err() {
+            return;
+        }
+        let name = format!("WBS TALLY TEST {}", std::process::id());
+        let s = Sender::new(&name).expect("sender");
+        let full = format!("{} ({name})", wbs_sdp::host_name().to_ascii_uppercase());
+        let r = Receiver::new(&full, "WBS TALLY TEST RX").expect("receiver");
+        r.set_tally(Tally { on_program: true, on_preview: false });
+        let t0 = std::time::Instant::now();
+        while s.tally() != (Tally { on_program: true, on_preview: false }) {
+            assert!(t0.elapsed() < Duration::from_secs(15), "the sender never saw PROGRAM from {full}");
+            s.send(48000, &[vec![0.0; 480]]);
+            let _ = r.capture(10);
+        }
+        eprintln!("PROGRAM from the receiver reached the sender in {:?}", t0.elapsed());
+        r.set_tally(Tally::default());
+        let t0 = std::time::Instant::now();
+        while s.tally().on_program {
+            assert!(t0.elapsed() < Duration::from_secs(5), "PROGRAM never went off");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Checks that a runtime that was missing at the first try loads at a later try, without a restart.
