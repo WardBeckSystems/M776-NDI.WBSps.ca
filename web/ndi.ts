@@ -8,9 +8,10 @@
  */
 
 import { ShownTimer } from '../../src/modules/visible-loop';
+import { tapBase } from '../../src/core/tap-base';
 
 /** The Tap's address. Why: the Tap serves /api/ndi on this machine. */
-const DAEMON = 'http://localhost:8467';
+const DAEMON = tapBase();
 
 /** One transmitter, as GET /api/ndi gives it in `.tx`. Why: the face draws an NDI SEND module from it. */
 export interface NdiTx {
