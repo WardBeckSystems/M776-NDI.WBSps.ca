@@ -88,6 +88,9 @@ The Tap looks for the library in this order. The first library found is used:
 Get the runtime or the SDK from [ndi.video](https://ndi.video/for-developers/ndi-sdk/). It has its own licence, which
 the person who installs it accepts.
 
+The Tap has no setting for an NDI Discovery Server. The finder uses the runtime's own settings. Discovery Server
+control from the Tap needs the NDI Advanced SDK, which has a different licence. It is not planned.
+
 On the development machine, the runtime is in `~/NDI SDK for Linux`. A test on 2026-12-12 sent a reference tone on
 NDI SEND 1 to NDI RECEIVE 1. The tone came back at the same level (unity gain).
 
@@ -120,7 +123,7 @@ POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 | `rx.source` | An NDI source name, or `""` for no source |
 
 The Tap keeps the settings in `ndi.json` beside its log. The parameters `ndi/tx<n>/enable`, `ndi/tx<n>/src`,
-`ndi/rx<n>/enable` and `ndi/rx<n>/source` give the same settings to IS-07, IS-12, the API card and LOGIC.
+`ndi/rx<n>/enable` and `ndi/rx<n>/source` give the same settings to IS-07, IS-12, Ember+, the API card and LOGIC.
 
 ## Files
 
