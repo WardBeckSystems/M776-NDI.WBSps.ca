@@ -55,7 +55,7 @@ pub(crate) fn run(k: usize) {
         r.peak.clear();
         r.error.clear();
     }
-    std::thread::Builder::new().name(format!("ndi-rx{}", k + 1)).spawn(move || worker(k, &stop)).ok();
+    std::thread::Builder::new().name(format!("ndi-rx-{}", k + 1)).spawn(move || worker(k, &stop)).ok();
 }
 
 /// Runs receiver `k` until `stop` is set: it connects to the NDI source and writes each audio frame into the flow.

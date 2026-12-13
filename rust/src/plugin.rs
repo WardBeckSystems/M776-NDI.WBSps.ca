@@ -50,7 +50,7 @@ pub fn plug() {
     wbs_plugin::path::provide(hop);
     wbs_plugin::params::declare(params());
     // The receivers make their flows, so the rack waits until the MXL engine runs.
-    std::thread::spawn(|| {
+    wbs_plugin::spawn_named("ndi-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });
