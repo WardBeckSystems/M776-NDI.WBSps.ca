@@ -10,9 +10,9 @@
 //! - program/<flow id>: true while a transmitter that sends that flow is on program. Why: COMS reads
 //!   program/wbs-coms-mic<n> and lights the M755 of turret n red, without a dependency on this crate. This rack is
 //!   the only writer of program/… today.
-//! - RX: `run` looks each 2 s for each receiver's flow (wbs-ndi-rx<n>) in the input of another flow that is not idle
-//!   (a router output that routes it). Such a receiver is "routed live": it sends PROGRAM upstream (rx.rs).
-//!   rx[n].tally in GET /api/ndi is what it sends. It never sends PREVIEW.
+//! - RX: `run` looks each 2 s for each receiver's flow (wbs-ndi-rx<n>) in the reads of a ROUTER output that is on
+//!   (the router plugin's devices, as GET /api/plugins lists them). Such a receiver is "routed live": it sends PROGRAM
+//!   upstream (rx.rs). rx[n].tally in GET /api/ndi is what it sends. It never sends PREVIEW.
 
 use crate::ndi::Tally;
 use crate::{rx_flow_id, st, SLOTS};
@@ -55,24 +55,24 @@ pub(crate) fn tx_tally(k: usize, t: Tally) {
     *was = on;
 }
 
-/// Gives, for each receiver, whether its flow is an input of another flow whose hop is not idle. `flows` are the
-/// flows of the pool; `lookup` gives the hop of a flow.
+/// The plugins whose devices put a flow on air: the ROUTER (its outputs go to the transmitters and the sound card).
 ///
-/// Why: `run` uses it with the registered lookups; the test gives its own.
-pub(crate) fn routed_live(flows: &[String], lookup: &dyn Fn(&str) -> Option<wbs_plugin::path::Hop>) -> [bool; SLOTS] {
-    use wbs_plugin::path::Input;
+/// Why: only these are asked. Not every plugin: one sweep of all plugins' devices took 2 s (one plugin's devices
+/// waited 4 s on its lock, measured 2026-12-13 on a dry-run Tap), too slow for a tally.
+const ROUTERS: [&str; 1] = ["router"];
+
+/// Gives, for each receiver, whether a device that is on reads its flow. `devices` are (plugin name, device); only
+/// the plugins in ROUTERS count.
+///
+/// Why: `run` uses it with the registered plugins; the test gives its own list. The devices list, not the flows of the
+/// pool: a router output's ring is made on demand, so it is not always in the pool.
+pub(crate) fn routed_live(devices: &[(&str, wbs_plugin::Device)]) -> [bool; SLOTS] {
     let ids: Vec<String> = (1..=SLOTS).map(rx_flow_id).collect();
     let mut live = [false; SLOTS];
-    for f in flows.iter().filter(|f| !ids.contains(f)) {
-        let Some(h) = lookup(f) else { continue };
-        if h.idle {
-            continue;
-        }
-        for i in &h.inputs {
-            if let Input::Flow(x) = i {
-                if let Some(k) = ids.iter().position(|id| id == x) {
-                    live[k] = true;
-                }
+    for (_, d) in devices.iter().filter(|(p, d)| ROUTERS.contains(p) && d.on) {
+        for f in &d.reads {
+            if let Some(k) = ids.iter().position(|id| id == f) {
+                live[k] = true;
             }
         }
     }
@@ -81,8 +81,8 @@ pub(crate) fn routed_live(flows: &[String], lookup: &dyn Fn(&str) -> Option<wbs_
 
 /// The thread of the receivers' tallies: each 2 s, it sets rx[k].tally from `routed_live` (rx.rs sends it).
 ///
-/// Why: a vision mixer or NDI Studio Monitor that sends to us shows its own tally when we put it on air. The walk
-/// asks each flow's hop of this process only (no question to other racks), and only while a receiver is on.
+/// Why: a vision mixer or NDI Studio Monitor that sends to us shows its own tally when we put it on air. It asks the
+/// ROUTERS for their devices only while a receiver is on.
 pub(crate) fn run() {
     std::thread::Builder::new().name("ndi-tally".into()).spawn(|| loop {
         std::thread::sleep(Duration::from_secs(2));
@@ -91,7 +91,9 @@ pub(crate) fn run() {
         }
         let on: Vec<bool> = lock(st()).rx.iter().map(|r| r.enable && !r.source.is_empty()).collect();
         let live = if on.contains(&true) {
-            routed_live(&wbs_plugin::services::mxl().flow_ids(), &wbs_plugin::path::local_hop)
+            let devices: Vec<(&str, wbs_plugin::Device)> =
+                wbs_plugin::plugins().into_iter().filter(|p| ROUTERS.contains(&p.name())).flat_map(|p| p.devices().into_iter().map(move |d| (p.name(), d))).collect();
+            routed_live(&devices)
         } else {
             [false; SLOTS]
         };
@@ -112,7 +114,6 @@ pub(crate) fn publish_all() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wbs_plugin::path::Hop;
 
     /// Checks the tally JSON shape of GET /api/ndi.
     #[test]
@@ -120,17 +121,20 @@ mod tests {
         assert_eq!(json(Tally { on_program: true, on_preview: false }), json!({"program": true, "preview": false}));
     }
 
-    /// Checks that a receiver is live only when a flow that is not idle takes its flow.
+    /// Checks that a receiver is live only when a router output that is on reads its flow.
     #[test]
-    fn routed_live_needs_a_hop_that_is_not_idle() {
-        let flows: Vec<String> = ["wbs-ndi-rx1", "rtr-out-1", "rtr-out-2", "rtr-out-3"].map(String::from).to_vec();
-        let lookup = |f: &str| match f {
-            "rtr-out-1" => Some(Hop::new().flow("wbs-ndi-rx2")),
-            "rtr-out-2" => Some(Hop::new().flow("wbs-ndi-rx3").idle()),
-            "wbs-ndi-rx1" => Some(Hop::new().flow("wbs-ndi-rx4")),
-            _ => None,
+    fn routed_live_needs_a_device_that_is_on() {
+        let dev = |on: bool, reads: &[&str]| wbs_plugin::Device {
+            id: "d".into(), label: "D".into(), kind: "k".into(), on, writes: vec![], reads: reads.iter().map(|r| r.to_string()).collect(),
+            endpoints: vec![], extra: json!({}),
         };
-        assert_eq!(routed_live(&flows, &lookup), [false, true, false, false]);
+        let devices = [
+            ("router", dev(true, &["wbs-ndi-rx2", "other"])),
+            ("router", dev(false, &["wbs-ndi-rx3"])),
+            ("ndi", dev(true, &["wbs-ndi-rx4"])),
+            ("faders", dev(true, &["wbs-ndi-rx1"])),
+        ];
+        assert_eq!(routed_live(&devices), [false, true, false, false]);
     }
 
     /// Checks that PROGRAM of a transmitter sets ndi/tx<n>/program and program/<its flow>, and that both go off.

@@ -108,8 +108,8 @@ POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 |---|---|
 | `runtime` | `loaded`, `version`, `path` of the library, `error` (the reason when it did not load) |
 | `sources` | Each NDI source that the finder hears: `name`, `url` |
-| `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error` |
-| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error` |
+| `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error`, `tally` |
+| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error`, `tally` |
 | `refused` | The reason when the install profile allows no transmitter, else `null` |
 
 `POST` fields (each POST changes one `tx` or one `rx`, or one of each; the reply is the `GET` reply):
@@ -125,6 +125,23 @@ POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 The Tap keeps the settings in `ndi.json` beside its log. The parameters `ndi/tx<n>/enable`, `ndi/tx<n>/src`,
 `ndi/rx<n>/enable` and `ndi/rx<n>/source` give the same settings to IS-07, IS-12, Ember+, the API card and LOGIC.
 
+## Tally
+
+NDI carries a tally back from each receiver to its source: PROGRAM (red) and PREVIEW (green).
+
+- `tx[n].tally` `{program, preview}`: what the NDI receivers of transmitter n say (NDI Studio Monitor, a vision
+  mixer). The Tap reads it each 500 ms.
+- The same values are the Tap's tallies `ndi/tx<n>/program` and `ndi/tx<n>/preview`. NMOS-IS-07 serves each one as an
+  IS-07 event source (and SNMP mirrors them).
+- `program/<flow id>` is true while a transmitter that sends that flow is on program. When NDI TX n sends a turret's
+  voice (`wbs-coms-mic<n>`) and is on program, the M755 TALLY beside that turret lights red (COMS `stn[n].program`).
+- `rx[n].tally`: what receiver n sends up to its source. PROGRAM while `wbs-ndi-rx<n>` is routed live (a ROUTER output
+  that is on takes it), checked each 2 s. A receiver never sends PREVIEW.
+
+Measured 2026-12-13 on a dry-run Tap: an outside NDI receiver set PROGRAM on NDI TX 1; `tx[0].tally.program` was true
+after 0.2 … 0.6 s, and the COMS turret 1 `program` with it. `wbs-ndi-rx1` routed to ROUTER OUT 1: the outside source
+saw PROGRAM after 1.1 s, and off 2.0 s after the route was removed.
+
 ## Files
 
 | File | Job |
@@ -133,7 +150,8 @@ The Tap keeps the settings in `ndi.json` beside its log. The parameters `ndi/tx<
 | `rust/src/tx.rs` | The transmitter threads: an MXL flow out as an NDI source |
 | `rust/src/rx.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
 | `rust/src/store.rs` | The settings in `ndi.json` |
-| `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test) |
+| `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test), and the tally calls |
+| `rust/src/tally.rs` | The tallies: `tx[n].tally`, the IS-07 tallies, `program/<flow>`, and the tally that each receiver sends up |
 | `rust/src/retry.rs` | The runtime's load: a success stays, a failure tries again after 30 s |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the signal path and the parameters |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
