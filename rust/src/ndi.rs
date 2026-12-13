@@ -1,5 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The binding to the NDI® runtime: the finder, the audio receiver and the audio sender, and their tally.
+//! The binding to the NDI® runtime: the finder, the audio receiver and the audio sender, their tally, and the
+//! sender's connection metadata (its identity, meta.rs).
 //!
 //! Why a separate file: this is the only file that calls the NDI SDK. The Tap loads the runtime at run time. It
 //! never links it and this repo never ships it. No SDK file is in this repo. The user installs the NDI runtime or
@@ -89,6 +90,18 @@ pub struct AudioFrameV3 {
     pub timestamp: i64,
 }
 
+/// NDIlib_metadata_frame_t: one XML text.
+///
+/// Why: a sender gives its identity to each receiver that connects in these frames (NDI.WBSps.ca#5), and a receiver
+/// gets them from `capture`.
+#[repr(C)]
+pub struct MetadataFrame {
+    /// The length of the text in bytes with its NUL (0: the SDK counts it).
+    pub length: i32,
+    pub timecode: i64,
+    pub p_data: *mut c_char,
+}
+
 /// NDIlib_tally_t: the tally of a source: on program (red), on preview (green).
 ///
 /// Why: a sender reads the tally that its receivers send (NDI Studio Monitor, a vision mixer), and a receiver sends
@@ -136,6 +149,8 @@ pub const COLOR_FASTEST: i32 = 100;
 pub const TIMECODE_SYNTHESIZE: i64 = i64::MAX;
 /// NDIlib_frame_type_audio. Why: `capture` reads a frame only when the SDK gives this type.
 pub const FRAME_AUDIO: i32 = 2;
+/// NDIlib_frame_type_metadata. Why: `capture` gives the text of a metadata frame (the sender's identity).
+pub const FRAME_METADATA: i32 = 3;
 /// NDIlib_frame_type_error. Why: this type tells `capture` that the connection is lost.
 pub const FRAME_ERROR: i32 = 4;
 
@@ -154,6 +169,7 @@ pub struct Ndi {
     recv_destroy: unsafe extern "C" fn(Inst),
     recv_capture_v3: unsafe extern "C" fn(Inst, *mut c_void, *mut AudioFrameV3, *mut c_void, u32) -> i32,
     recv_free_audio_v3: unsafe extern "C" fn(Inst, *const AudioFrameV3),
+    recv_free_metadata: unsafe extern "C" fn(Inst, *const MetadataFrame),
     recv_get_no_connections: unsafe extern "C" fn(Inst) -> i32,
     recv_set_tally: unsafe extern "C" fn(Inst, *const Tally) -> bool,
     send_create: unsafe extern "C" fn(*const SendCreate) -> Inst,
@@ -161,6 +177,7 @@ pub struct Ndi {
     send_send_audio_v3: unsafe extern "C" fn(Inst, *const AudioFrameV3),
     send_get_no_connections: unsafe extern "C" fn(Inst, u32) -> i32,
     send_get_tally: unsafe extern "C" fn(Inst, *mut Tally, u32) -> bool,
+    send_add_connection_metadata: unsafe extern "C" fn(Inst, *const MetadataFrame),
 }
 
 // The SDK's calls are thread safe. Here, one thread at a time uses each instance, as the SDK asks.
@@ -238,6 +255,7 @@ impl Ndi {
             recv_destroy: sym!(b"NDIlib_recv_destroy\0"),
             recv_capture_v3: sym!(b"NDIlib_recv_capture_v3\0"),
             recv_free_audio_v3: sym!(b"NDIlib_recv_free_audio_v3\0"),
+            recv_free_metadata: sym!(b"NDIlib_recv_free_metadata\0"),
             recv_get_no_connections: sym!(b"NDIlib_recv_get_no_connections\0"),
             recv_set_tally: sym!(b"NDIlib_recv_set_tally\0"),
             send_create: sym!(b"NDIlib_send_create\0"),
@@ -245,6 +263,7 @@ impl Ndi {
             send_send_audio_v3: sym!(b"NDIlib_send_send_audio_v3\0"),
             send_get_no_connections: sym!(b"NDIlib_send_get_no_connections\0"),
             send_get_tally: sym!(b"NDIlib_send_get_tally\0"),
+            send_add_connection_metadata: sym!(b"NDIlib_send_add_connection_metadata\0"),
             path: path.clone(),
             _lib: lib,
         };
@@ -352,6 +371,14 @@ pub struct Audio {
     pub chans: Vec<Vec<f64>>,
 }
 
+/// One captured frame: audio, or the XML text of a metadata frame.
+///
+/// Why: the sender's connection metadata (its identity, meta.rs) comes on the same call as its audio.
+pub enum Frame {
+    Audio(Audio),
+    Meta(String),
+}
+
 impl Receiver {
     /// Makes a receiver of the source `source`, seen on the network as `name` (None: no runtime, or the SDK refused).
     ///
@@ -371,18 +398,26 @@ impl Receiver {
         (!i.is_null()).then_some(Receiver(i))
     }
 
-    /// Waits up to `timeout_ms` for audio. Ok(None): no audio frame came in that time. Err: the connection failed.
+    /// Waits up to `timeout_ms` for audio or metadata. Ok(None): no such frame came in that time. Err: the
+    /// connection failed.
     ///
-    /// Why: rx.rs calls this in its loop. The time limit lets the loop write silence and see its stop flag.
-    pub fn capture(&self, timeout_ms: u32) -> Result<Option<Audio>, Lost> {
+    /// Why: rx.rs calls this in its loop. The time limit lets the loop write silence and see its stop flag. The
+    /// metadata frames carry the sender's identity (meta.rs).
+    pub fn capture(&self, timeout_ms: u32) -> Result<Option<Frame>, Lost> {
         let Ok(n) = lib() else { return Err(Lost) };
         let mut f = AudioFrameV3::default();
-        let t = unsafe { (n.recv_capture_v3)(self.0, std::ptr::null_mut(), &mut f, std::ptr::null_mut(), timeout_ms) };
+        let mut m = MetadataFrame { length: 0, timecode: 0, p_data: std::ptr::null_mut() };
+        let t = unsafe { (n.recv_capture_v3)(self.0, std::ptr::null_mut(), &mut f, (&mut m as *mut MetadataFrame).cast(), timeout_ms) };
         match t {
             FRAME_AUDIO => {
                 let out = unsafe { planar(&f) };
                 unsafe { (n.recv_free_audio_v3)(self.0, &f) };
-                Ok(out)
+                Ok(out.map(Frame::Audio))
+            }
+            FRAME_METADATA => {
+                let txt = if m.p_data.is_null() { String::new() } else { unsafe { CStr::from_ptr(m.p_data) }.to_string_lossy().into_owned() };
+                unsafe { (n.recv_free_metadata)(self.0, &m) };
+                Ok(Some(Frame::Meta(txt)))
             }
             FRAME_ERROR => Err(Lost),
             _ => Ok(None),
@@ -480,6 +515,18 @@ impl Sender {
         unsafe { (n.send_send_audio_v3)(self.0, &f) };
     }
 
+    /// Adds one XML element to the metadata that the SDK sends to each receiver when it connects. A NUL in `xml`
+    /// adds nothing.
+    ///
+    /// Why: tx.rs gives each new sender its identity (meta.rs): the IS-04 device id and the web control link that
+    /// NDI Studio Monitor shows (NDI.WBSps.ca#5).
+    pub fn add_connection_metadata(&self, xml: &str) {
+        let (Ok(n), Ok(c)) = (lib(), CString::new(xml)) else { return };
+        let m = MetadataFrame { length: c.as_bytes_with_nul().len() as i32, timecode: TIMECODE_SYNTHESIZE, p_data: c.as_ptr() as *mut c_char };
+        // The SDK copies the text, so `c` may go after the call.
+        unsafe { (n.send_add_connection_metadata)(self.0, &m) };
+    }
+
     /// Gives the number of NDI receivers that take this sender.
     ///
     /// Why: the face shows it under TAKEN BY.
@@ -528,6 +575,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<SendCreate>(), 24);
         assert_eq!(std::mem::size_of::<FindCreate>(), 24);
         assert_eq!(std::mem::size_of::<Tally>(), 2);
+        assert_eq!(std::mem::size_of::<MetadataFrame>(), 24);
+        assert_eq!(std::mem::offset_of!(MetadataFrame, p_data), 16);
         assert_eq!(FOURCC_FLTP, 0x7054_4C46);
     }
 
@@ -578,6 +627,38 @@ mod tests {
             assert!(t0.elapsed() < Duration::from_secs(5), "PROGRAM never went off");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Checks the identity with the real runtime: a receiver of our own sender gets its connection metadata, with
+    /// the web control link and the Ward-Beck identity (NDI.WBSps.ca#5). Skipped when the NDI SDK is not in $HOME.
+    #[test]
+    fn identity_reaches_a_receiver() {
+        let Some(h) = std::env::var_os("HOME") else { return };
+        if !std::path::Path::new(&format!("{}/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", h.to_string_lossy())).exists() || lib().is_err() {
+            return;
+        }
+        let name = format!("WBS META TEST {}", std::process::id());
+        let s = Sender::new(&name).expect("sender");
+        for e in crate::meta::sender_elements(2, &name) {
+            s.add_connection_metadata(&e);
+        }
+        let full = format!("{} ({name})", wbs_sdp::host_name().to_ascii_uppercase());
+        let r = Receiver::new(&full, "WBS META TEST RX").expect("receiver");
+        let (mut id, mut web) = (None, false);
+        let t0 = std::time::Instant::now();
+        while id.is_none() || !web {
+            assert!(t0.elapsed() < Duration::from_secs(15), "the receiver never got the identity of {full}");
+            s.send(48000, &[vec![0.0; 480]]);
+            if let Ok(Some(Frame::Meta(x))) = r.capture(10) {
+                if x.contains("web_control=\"http://") {
+                    eprintln!("web control as the receiver gets it: {x}");
+                    web = true;
+                }
+                id = id.or(crate::meta::parse(&x));
+            }
+        }
+        eprintln!("the identity reached the receiver in {:?}", t0.elapsed());
+        assert_eq!(id, Some(crate::meta::SenderId { device_id: crate::meta::device_id(), tx: 2 }));
     }
 
     /// Checks that a runtime that was missing at the first try loads at a later try, without a restart.

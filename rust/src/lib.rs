@@ -11,6 +11,7 @@
 //! - rx.rs: the receivers (NDI RX 1 … 4); fifo.rs: a receiver's buffer, which takes the network's jitter.
 //! - store.rs: the settings in ndi.json.
 //! - ndi.rs: the binding to the NDI runtime; retry.rs: its load, which tries again after a failure.
+//! - meta.rs: the identity metadata of each sender (IS-04 device id, web control link) and its parse.
 //! - tally.rs: the NDI tallies: tx[n].tally, the IS-07 tallies ndi/tx<n>/program and /preview, program/<flow>, and
 //!   the tally that each receiver sends upstream while its flow is routed live.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
@@ -25,13 +26,15 @@
 //!
 //! API:
 //! - GET  /api/ndi: {runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...], refused}
-//!   (tx[n].tally {program, preview}: what the transmitter's receivers say; rx[n].tally: what the receiver sends up)
+//!   (tx[n].tally {program, preview}: what the transmitter's receivers say; rx[n].tally: what the receiver sends up;
+//!   rx[n].sender {device_id, tx}: the Ward-Beck identity of the source, null for a sender of another maker)
 //! - POST /api/ndi: {"tx": {"n": 1, "enable": true, "src": "<flow id>", "name": "WBS NDI 1"}}
 //! - POST /api/ndi: {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 //!
 //! The Tap keeps the settings in ndi.json beside the log.
 
 mod fifo;
+mod meta;
 pub mod ndi;
 mod plugin;
 mod retry;
@@ -117,6 +120,8 @@ struct Rx {
     error: String,
     /// The tally that the receiver sends upstream: PROGRAM while its flow is routed live (tally.rs).
     tally: ndi::Tally,
+    /// The Ward-Beck identity in the source's connection metadata (meta.rs). None: not got yet, or another maker.
+    sender: Option<meta::SenderId>,
     /// Tells the running thread to stop. Each start replaces it.
     stop: Option<Arc<AtomicBool>>,
 }
@@ -181,6 +186,7 @@ pub fn status() -> Value {
             "n": k + 1, "enable": r.enable, "source": r.source, "flow": rx_flow_id(k + 1),
             "label": rx_label(k + 1), "channels": r.channels, "rate": r.rate, "connections": r.connections, "age_s": age,
             "slips": r.slips, "buffer_ms": r.buffer_ms, "receiving": r.enable && (0.0..1.0).contains(&age), "dbfs": db(&r.peak), "error": r.error, "tally": tally::json(r.tally),
+            "sender": r.sender.as_ref().map(|s| json!({"device_id": s.device_id, "tx": s.tx})),
         })
     }).collect();
     let sources: Vec<Value> = g.sources.iter().map(|(n, u)| json!({"name": n, "url": u})).collect();
@@ -297,13 +303,11 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
 /// without the state lock: the walk reads the status of each application.
 fn feeds_back(k: usize, src: &str) -> Option<String> {
     let st = status();
-    let host = wbs_sdp::host_name();
-    let names = plugin::tx_names(&st);
     wbs_plugin::path::upstream(src).into_iter().find(|f| {
         let Some(m) = f.strip_prefix("wbs-ndi-rx").and_then(|m| m.parse::<usize>().ok()).and_then(|m| m.checked_sub(1)) else {
             return false;
         };
-        plugin::own_tx(st["rx"][m]["source"].as_str().unwrap_or(""), &host, &names) == Some(k)
+        plugin::rx_own_tx(&st, m) == Some(k)
     })
 }
 

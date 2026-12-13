@@ -109,7 +109,7 @@ POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 | `runtime` | `loaded`, `version`, `path` of the library, `error` (the reason when it did not load) |
 | `sources` | Each NDI source that the finder hears: `name`, `url` |
 | `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error`, `tally` |
-| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error`, `tally` |
+| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error`, `tally`, `sender` (see [Identity](#identity)) |
 | `refused` | The reason when the install profile allows no transmitter, else `null` |
 
 `POST` fields (each POST changes one `tx` or one `rx`, or one of each; the reply is the `GET` reply):
@@ -142,6 +142,27 @@ Measured 2026-12-13 on a dry-run Tap: an outside NDI receiver set PROGRAM on NDI
 after 0.2 … 0.6 s, and the COMS turret 1 `program` with it. `wbs-ndi-rx1` routed to ROUTER OUT 1: the outside source
 saw PROGRAM after 1.1 s, and off 2.0 s after the route was removed.
 
+## Identity
+
+Each transmitter gives each NDI receiver that connects its identity, as NDI connection metadata (three XML elements):
+
+```
+<ndi_product long_name="Ward-Beck Audio Tap NDI TX 1 (WBS NDI 1)" short_name="WBS NDI TX 1" manufacturer="Ward-Beck Systems"
+             version="<Tap version>" model_name="NDI.WBSps.ca" session="default" serial="<IS-04 device id>"/>
+<ndi_capabilities web_control="http://%IP%:8467/#ndi"/>
+<wbs_ndi device_id="<IS-04 device id>" tx="1"/>
+```
+
+- The IS-04 device id is the id of the Tap's `ndi` module: NMOS IS-12, SNMP and Ember+ give the same id.
+- NDI Studio Monitor shows the web control link. The receiver puts the sender's address in place of `%IP%`.
+- Each receiver of this Tap keeps the `<wbs_ndi>` identity of its source as `rx[n].sender` `{device_id, tx}`
+  (`null` for a sender of another maker, or until it comes). When the id is this Tap's own, the receiver takes our
+  own transmitter `tx`, whatever its name: the signal path and the loop guard (COMS.WBSps.ca#2) follow it. With no
+  identity, the source name `<THIS MACHINE> (<name>)` decides, as before.
+
+Measured 2026-12-13 with the runtime (test `identity_reaches_a_receiver`): a receiver of our own sender got the
+identity 0.9 s after it was made, and the link as `http://127.0.0.1:8467/#ndi`.
+
 ## Files
 
 | File | Job |
@@ -150,7 +171,8 @@ saw PROGRAM after 1.1 s, and off 2.0 s after the route was removed.
 | `rust/src/tx.rs` | The transmitter threads: an MXL flow out as an NDI source |
 | `rust/src/rx.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
 | `rust/src/store.rs` | The settings in `ndi.json` |
-| `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test), and the tally calls |
+| `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test), the tally and the metadata calls |
+| `rust/src/meta.rs` | Each sender's identity metadata (IS-04 device id, web control link) and its parse |
 | `rust/src/tally.rs` | The tallies: `tx[n].tally`, the IS-07 tallies, `program/<flow>`, and the tally that each receiver sends up |
 | `rust/src/retry.rs` | The runtime's load: a success stays, a failure tries again after 30 s |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the signal path and the parameters |

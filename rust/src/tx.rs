@@ -88,6 +88,10 @@ fn worker(k: usize, stop: &AtomicBool) {
                 }
                 Ok(_) => match ndi::Sender::new(&name) {
                     Some(s) => {
+                        // Each receiver that connects gets the sender's identity (NDI.WBSps.ca#5).
+                        for e in crate::meta::sender_elements(k + 1, &name) {
+                            s.add_connection_metadata(&e);
+                        }
                         wbs_log::info("ndi", &format!("NDI TX {}: sending {src} as NDI \"{name}\"", k + 1));
                         sender = Some(s);
                     }

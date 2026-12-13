@@ -58,6 +58,7 @@ pub(crate) fn run(k: usize) {
         r.error.clear();
         r.slips = 0;
         r.buffer_ms = 0;
+        r.sender = None;
     }
     std::thread::Builder::new().name(format!("ndi-rx-{}", k + 1)).spawn(move || worker(k, &stop)).ok();
 }
@@ -96,7 +97,11 @@ fn worker(k: usize, stop: &AtomicBool) {
                 Ok(_) => match ndi::Receiver::new(&source, &format!("WBS NDI RX {}", k + 1)) {
                     Some(x) => {
                         wbs_log::info("ndi", &format!("NDI RX {}: receiving NDI \"{source}\" into {}", k + 1, rx_flow_id(k + 1)));
-                        lock(st()).rx[k].error.clear();
+                        {
+                            let mut g = lock(st());
+                            g.rx[k].error.clear();
+                            g.rx[k].sender = None;
+                        }
                         recv = Some(x);
                         sent = None;
                     }
@@ -106,7 +111,15 @@ fn worker(k: usize, stop: &AtomicBool) {
         }
         let got = match &recv {
             Some(x) => match x.capture(TICK_MS) {
-                Ok(a) => a,
+                Ok(Some(ndi::Frame::Audio(a))) => Some(a),
+                Ok(Some(ndi::Frame::Meta(xml))) => {
+                    // The source's identity comes once on each connect (meta.rs, NDI.WBSps.ca#5).
+                    if let Some(id) = crate::meta::parse(&xml) {
+                        lock(st()).rx[k].sender = Some(id);
+                    }
+                    None
+                }
+                Ok(None) => None,
                 Err(ndi::Lost) => {
                     lock(st()).rx[k].error = format!("\"{source}\": connection lost");
                     recv = None;

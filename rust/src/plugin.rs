@@ -69,13 +69,28 @@ pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     let src = r["source"].as_str().unwrap_or("");
     let mut h = Hop::new().origin(if src.is_empty() { "NDI: no source".to_string() } else { format!("NDI: {src}") });
     // The source is one of this Tap's own transmitters: the path goes on through that transmitter's input flow.
-    if let Some(k) = own_tx(src, &wbs_sdp::host_name(), &tx_names(&st)) {
+    if let Some(k) = rx_own_tx(&st, n - 1) {
         h = h.flow(st["tx"][k]["src"].as_str().unwrap_or(""));
     }
     Some(h.step(format!(
         "NDI RX {n}{}",
         if r["enable"].as_bool().unwrap_or(false) { "" } else { " (RECEIVE off: silence)" }
     )))
+}
+
+/// Gives the index of this Tap's transmitter that receiver `m` (0 … 3) takes, or None, from a GET /api/ndi reply.
+/// The source's identity decides (rx[m].sender, NDI.WBSps.ca#5): our own IS-04 device id gives its slot, another id
+/// gives None. Before the identity comes, or from a Tap without it, the source's name decides (`own_tx`).
+///
+/// Why: the loop guards (COMS.WBSps.ca#2) must find our own transmitter by its id, not by a name that two machines
+/// or a renamed transmitter can share.
+pub(crate) fn rx_own_tx(st: &serde_json::Value, m: usize) -> Option<usize> {
+    let r = &st["rx"][m];
+    if let Some(id) = r["sender"]["device_id"].as_str() {
+        let tx = r["sender"]["tx"].as_u64()? as usize;
+        return (id == crate::meta::device_id()).then(|| tx.checked_sub(1)).flatten().filter(|k| *k < crate::SLOTS);
+    }
+    own_tx(r["source"].as_str().unwrap_or(""), &wbs_sdp::host_name(), &tx_names(st))
 }
 
 /// Gives the index of this Tap's transmitter that NDI source `source` is, or None. NDI names a source
@@ -130,6 +145,20 @@ mod tests {
         assert_eq!(super::own_tx("OTHER-PC (WBS NDI 1)", "studio-pc", &names), None, "another machine");
         assert_eq!(super::own_tx("STUDIO-PC (WBS NDI 9)", "studio-pc", &names), None, "no such transmitter");
         assert_eq!(super::own_tx("", "studio-pc", &names), None);
+    }
+
+    /// Checks that the source's identity decides before its name: our own device id gives its slot even under
+    /// another name, another device id gives None even under our name, and no identity falls back to the name.
+    #[test]
+    fn own_transmitter_by_identity() {
+        use serde_json::json;
+        let host = wbs_sdp::host_name().to_ascii_uppercase();
+        let me = crate::meta::device_id();
+        let st = |source: &str, sender: serde_json::Value| json!({"tx": [{"name": "WBS NDI 1"}, {"name": "STN 2"}], "rx": [{"source": source, "sender": sender}]});
+        assert_eq!(super::rx_own_tx(&st("ELSEWHERE (RENAMED)", json!({"device_id": me, "tx": 2})), 0), Some(1));
+        assert_eq!(super::rx_own_tx(&st(&format!("{host} (STN 2)"), json!({"device_id": "other", "tx": 2})), 0), None);
+        assert_eq!(super::rx_own_tx(&st(&format!("{host} (STN 2)"), json!(null)), 0), Some(1));
+        assert_eq!(super::rx_own_tx(&st("x", json!({"device_id": me, "tx": 9})), 0), None);
     }
 
     /// Checks that each slot has four parameters.

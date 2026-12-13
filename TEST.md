@@ -12,7 +12,7 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 
 | Check | What it checks |
 |---|---|
-| `cargo test -p wbs-ndi` | The sizes and offsets of the SDK's C structures. The planar read of each channel, and the level change (NDI 1.0 = MXL 0.1). The slot numbers 1 … 4 of a POST. The devices list (4 transmitters, 4 receivers). The 4 parameters of each slot. The receive buffer: 5 ms frames whose network delay swings ±15 ms go into the ring without a gap or a slip; an underrun and an overrun each count one slip (`fifo.rs`). The tally: its JSON shape, PROGRAM of a TX sets `ndi/tx<n>/program` and `program/<flow>` (and both go off), a receiver is routed live only when a ROUTER output that is on reads it (`tally.rs`). With the runtime in `~/NDI SDK for Linux`: a receiver of our own sender sends PROGRAM and the sender reads it (approx. 1 s). |
+| `cargo test -p wbs-ndi` | The sizes and offsets of the SDK's C structures. The planar read of each channel, and the level change (NDI 1.0 = MXL 0.1). The slot numbers 1 … 4 of a POST. The devices list (4 transmitters, 4 receivers). The 4 parameters of each slot. The receive buffer: 5 ms frames whose network delay swings ±15 ms go into the ring without a gap or a slip; an underrun and an overrun each count one slip (`fifo.rs`). The tally: its JSON shape, PROGRAM of a TX sets `ndi/tx<n>/program` and `program/<flow>` (and both go off), a receiver is routed live only when a ROUTER output that is on reads it (`tally.rs`). The identity (`meta.rs`): the XML elements, an escaped name, the parse; a receiver takes our own transmitter by its IS-04 device id before its name (`plugin.rs`). With the runtime in `~/NDI SDK for Linux`: a receiver of our own sender sends PROGRAM and the sender reads it (approx. 1 s); a receiver of our own sender gets its identity and its web control link (approx. 1 s). |
 | The XTM, headless, on MOIP → NDI | 8 modules: 4 `.ndi-tx` and 4 `.ndi-rx` |
 | `GET /api/ndi` (only when the Tap answers) | The keys `runtime`, `sources`, `tx`, `rx` |
 
@@ -41,6 +41,9 @@ You need the NDI runtime (see [README.md](README.md#the-ndi-runtime)).
    `wbs-ndi-rx1` to a ROUTER output. Within 2 s `.rx[0].tally.program` is true and the source shows PROGRAM.
 10. Receive buffer: with NDI RECEIVE 1 on the tone of step 3, open MXL Explorer on `wbs-ndi-rx1`. Make sure that the
    tone has no clicks, and that `GET /api/ndi` → `.rx[0].slips` stays 0 for 5 min (`.rx[0].buffer_ms` 40 … 140).
+11. Identity: in NDI Studio Monitor on another machine, show `<THIS MACHINE> (WBS NDI 1)`. Make sure that its menu
+   gives the web control link, and that the link opens MOIP → NDI of this Tap. On this Tap, NDI RECEIVE 1 on
+   `<THIS MACHINE> (WBS NDI 1)`: `GET /api/ndi` → `.rx[0].sender` is `{device_id: <the IS-12 id of ndi>, tx: 1}`.
 
 Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI SEND 1 came back
 on NDI RECEIVE 1 at the same level.
