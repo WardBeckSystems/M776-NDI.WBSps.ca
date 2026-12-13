@@ -11,14 +11,18 @@
 //! The Tap looks for the library in this order. The first library found is used:
 //! - WBS_NDI_LIB: a full path (an override).
 //! - $NDI_RUNTIME_DIR_V6, then $NDI_RUNTIME_DIR_V5: the variable of the runtime installers (Windows, and the Linux SDK).
-//! - Linux: libndi.so.6, libndi.so.5, libndi.so (the loader's path, /usr/local/lib, the SDK's lib/x86_64-linux-gnu).
+//! - Linux: libndi.so.6, libndi.so.5, libndi.so (the loader's path, /usr/local/lib, /usr/lib/x86_64-linux-gnu,
+//!   /opt/ndi/lib, the SDK's lib/x86_64-linux-gnu in $HOME).
+//!
+//! A failed load tries again after 30 s, so a runtime installed while the Tap runs is found without a restart.
 //! - macOS: /usr/local/lib/libndi.dylib, /Library/NDI SDK for Apple/lib/macOS/libndi.dylib.
 //! - Windows: Processing.NDI.Lib.x64.dll.
 //!
 //! NDI® is a registered trademark of Vizrt NDI AB.
 
+use crate::retry::Retry;
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::sync::OnceLock;
+use std::time::Duration;
 
 /// An instance handle that the SDK gives (a finder, a receiver or a sender).
 ///
@@ -177,7 +181,7 @@ fn candidates() -> Vec<String> {
     v.extend(["/usr/local/lib/libndi.dylib".into(), "/Library/NDI SDK for Apple/lib/macOS/libndi.dylib".into(), file.into()]);
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        v.extend(["libndi.so.6", "libndi.so.5", "libndi.so", "/usr/local/lib/libndi.so.6", "/usr/local/lib/libndi.so"].map(String::from));
+        v.extend(["libndi.so.6", "libndi.so.5", "libndi.so", "/usr/local/lib/libndi.so.6", "/usr/local/lib/libndi.so", "/usr/lib/x86_64-linux-gnu/libndi.so.6", "/opt/ndi/lib/libndi.so.6"].map(String::from));
         if let Some(h) = std::env::var_os("HOME") {
             // The Linux SDK's installer unpacks "NDI SDK for Linux" in the folder where it runs.
             let h = h.to_string_lossy();
@@ -190,7 +194,7 @@ fn candidates() -> Vec<String> {
 impl Ndi {
     /// Loads the first library that opens from `candidates`.
     ///
-    /// Why: `lib` calls this once. The error tells the user how to install the runtime.
+    /// Why: `load` calls this until it succeeds. The error tells the user how to install the runtime.
     fn open() -> Result<Ndi, String> {
         let mut tried = Vec::new();
         for p in candidates() {
@@ -244,15 +248,28 @@ impl Ndi {
     }
 }
 
+/// The loaded runtime, or the last error. A failed load tries again after 30 s (see retry.rs).
+///
+/// Why: a runtime installed while the Tap runs loads without a restart (NDI.WBSps.ca#1).
+static RUNTIME: Retry<Ndi> = Retry::new(Duration::from_secs(30));
+
 /// Gives the runtime. The first call loads it. Err gives the reason when it does not load.
 ///
-/// Why: all wrappers need the runtime. It loads once, and the error stays for the face to show.
-pub fn lib() -> Result<&'static Ndi, &'static str> {
-    static L: OnceLock<Result<Ndi, String>> = OnceLock::new();
-    match L.get_or_init(Ndi::open) {
-        Ok(n) => Ok(n),
-        Err(e) => Err(e.as_str()),
-    }
+/// Why: all wrappers need the runtime. A success stays. After a failure, the next call more than 30 s later
+/// tries again, so that the workers (rx.rs, tx.rs) and the finder find a runtime installed later.
+pub fn lib() -> Result<&'static Ndi, String> {
+    load(false)
+}
+
+/// Gives the runtime, as `lib` does. `force` tries to load it again at once when it is not loaded.
+///
+/// Why: GET /api/ndi forces the try, so that the face shows a runtime at once after it is installed.
+pub fn load(force: bool) -> Result<&'static Ndi, String> {
+    RUNTIME.get(force, || {
+        let n = Ndi::open()?;
+        wbs_log::info("ndi", &format!("NDI runtime loaded: {}", n.path));
+        Ok(n)
+    })
 }
 
 /// A finder of each NDI source on the network, and of this machine's own sources.
@@ -497,5 +514,25 @@ mod tests {
         // +4 dBu in NDI (1.0) is −20 dBFS in the pool (0.1).
         assert!((a.chans[1][2] + 0.03).abs() < 1e-6);
         assert!((a.chans[0][0] - 0.01).abs() < 1e-6);
+    }
+
+    /// Checks that a runtime that was missing at the first try loads at a later try, without a restart.
+    /// Skipped when the NDI SDK is not in $HOME/NDI SDK for Linux.
+    #[test]
+    fn runtime_installed_later_loads() {
+        let Some(h) = std::env::var_os("HOME") else { return };
+        let sdk = format!("{}/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", h.to_string_lossy());
+        if !std::path::Path::new(&sdk).exists() {
+            return;
+        }
+        let r: Retry<Ndi> = Retry::new(Duration::from_secs(3600));
+        let missing = || match unsafe { libloading::Library::new("/nonexistent/libndi.so.6") } {
+            Ok(lib) => Ndi::bind(lib, "/nonexistent/libndi.so.6".into()),
+            Err(e) => Err(e.to_string()),
+        };
+        assert!(r.get(false, missing).is_err(), "not installed at the first try");
+        let installed = || Ndi::bind(unsafe { libloading::Library::new(&sdk) }.map_err(|e| e.to_string())?, sdk.clone());
+        let n = r.get(true, installed).expect("the next try loads the runtime");
+        assert_eq!(n.path, sdk);
     }
 }

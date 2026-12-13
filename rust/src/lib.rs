@@ -3,12 +3,14 @@
 //!
 //! Why: the user asked for NDI in the MOIP (user, 2026-12-12: "in the MOIP i would like to use the NDI SDK to
 //! transmit and recieve NDI"). This crate uses the NDI SDK's runtime. The Tap loads the runtime when it starts
-//! (ndi.rs). When the runtime is not installed, the rack shows that, and nothing else changes.
+//! (ndi.rs), and tries again each 30 s while it is not installed. When the runtime is not installed, the rack shows
+//! that, and nothing else changes.
 //!
 //! This file holds the rack's state, its API and its start. Other files:
 //! - tx.rs: the transmitters (NDI TX 1 … 4).
 //! - rx.rs: the receivers (NDI RX 1 … 4).
 //! - store.rs: the settings in ndi.json.
+//! - ndi.rs: the binding to the NDI runtime; retry.rs: its load, which tries again after a failure.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 //!
 //! The modules:
@@ -28,6 +30,7 @@
 
 pub mod ndi;
 mod plugin;
+mod retry;
 mod rx;
 mod store;
 mod tx;
@@ -138,7 +141,8 @@ fn db(v: &[f32]) -> Vec<f64> {
 ///
 /// Why: the face shows NO NDI and the reason when the runtime is not loaded.
 fn runtime() -> Value {
-    match ndi::lib() {
+    // Force a try when the runtime is not loaded, so that a runtime installed while the Tap runs shows at once.
+    match ndi::load(true) {
         Ok(n) => json!({"loaded": true, "version": n.version(), "path": n.path, "error": ""}),
         Err(e) => json!({"loaded": false, "version": "", "path": "", "error": e}),
     }
@@ -269,10 +273,17 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
 
 /// Starts one finder thread. Each 1 s, it puts the NDI sources that it hears into the rack's state.
 ///
-/// Why: the face's SOURCE list shows these sources. One finder serves all four receivers.
+/// Why: the face's SOURCE list shows these sources. One finder serves all four receivers. While the runtime is
+/// not loaded, the thread waits and tries again each 5 s (ndi::lib itself tries to load each 30 s), so that the
+/// finder starts when the runtime is installed while the Tap runs.
 fn run_finder() {
     std::thread::Builder::new().name("ndi-find".into()).spawn(|| {
-        let Some(f) = ndi::Finder::new() else { return };
+        let f = loop {
+            if let Some(f) = ndi::Finder::new() {
+                break f;
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        };
         loop {
             let mut s = f.sources();
             s.sort();
@@ -288,11 +299,10 @@ fn run_finder() {
 /// Why: the Tap calls this once at start, so that the rack comes back after a restart.
 pub fn start() {
     store::load();
-    if ndi::lib().is_ok() {
-        run_finder();
-    } else if let Err(e) = ndi::lib() {
-        wbs_log::info("ndi", e);
+    if let Err(e) = ndi::lib() {
+        wbs_log::info("ndi", &e);
     }
+    run_finder();
     for k in 0..SLOTS {
         tx::run(k);
         rx::run(k);

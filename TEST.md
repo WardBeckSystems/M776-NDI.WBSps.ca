@@ -31,6 +31,9 @@ You need the NDI runtime (see [README.md](README.md#the-ndi-runtime)).
 5. Open ROUTING. Make sure that `NDI RX 1` (`wbs-ndi-rx1`) is a source. Patch it to a monitor and listen to the tone.
 6. On another machine, open NDI Studio Monitor or another NDI receiver. Make sure that it gets
    `<THIS MACHINE> (WBS NDI 1)`. A −20 dBFS tone reads +4 dBu.
+7. Runtime installed later: start the Tap with `WBS_NDI_LIB=/nonexistent` and the runtime renamed or removed.
+   `GET /api/ndi` gives `.runtime.loaded` false. Put the runtime back. The next `GET /api/ndi` gives
+   `.runtime.loaded` true, and within 35 s `.sources` fills. No restart.
 
 Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI SEND 1 came back
 on NDI RECEIVE 1 at the same level.

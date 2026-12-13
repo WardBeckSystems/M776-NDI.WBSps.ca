@@ -51,14 +51,15 @@ Without the Tap, each module shows **NO TAP**.
 
 This repo holds no file from the NDI SDK. The Tap loads the runtime when it starts (`rust/src/ndi.rs`). It uses only
 these calls: the finder, the audio receiver and the audio sender (SDK v5 / v6). Without the runtime, the rack shows
-**NO NDI**, and nothing else changes.
+**NO NDI**, and nothing else changes. While the runtime is not loaded, the Tap tries again each 30 s, and at each
+`GET /api/ndi`. A runtime installed while the Tap runs loads without a restart, and the SOURCE list then fills.
 
 The Tap looks for the library in this order. The first library found is used:
 
 | Where | Path |
 |---|---|
 | Each OS | `WBS_NDI_LIB` (a full path), then `$NDI_RUNTIME_DIR_V6`, then `$NDI_RUNTIME_DIR_V5` |
-| Linux | `libndi.so.6`, `libndi.so.5`, `libndi.so` on the loader's path, then `/usr/local/lib/libndi.so.6`, `/usr/local/lib/libndi.so`, then `~/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6` |
+| Linux | `libndi.so.6`, `libndi.so.5`, `libndi.so` on the loader's path, then `/usr/local/lib/libndi.so.6`, `/usr/local/lib/libndi.so`, `/usr/lib/x86_64-linux-gnu/libndi.so.6`, `/opt/ndi/lib/libndi.so.6`, then `~/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6` |
 | macOS | `/usr/local/lib/libndi.dylib`, `/Library/NDI SDK for Apple/lib/macOS/libndi.dylib`, `libndi.dylib` |
 | Windows | `Processing.NDI.Lib.x64.dll` (the NDI Tools / runtime installer sets `NDI_RUNTIME_DIR_V6`) |
 
@@ -108,6 +109,7 @@ The Tap keeps the settings in `ndi.json` beside its log. The parameters `ndi/tx<
 | `rust/src/rx.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
 | `rust/src/store.rs` | The settings in `ndi.json` |
 | `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test) |
+| `rust/src/retry.rs` | The runtime's load: a success stays, a failure tries again after 30 s |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the signal path and the parameters |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
 | `web/index.ts` | The face: the NDI SEND and NDI RECEIVE modules and their clicks |
