@@ -1,22 +1,36 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! NDI plugs in /api/ndi, its parameters and the signal path of its receivers' flows.
+//! The plugin that connects the NDI rack to the Tap host: /api/ndi, the parameters and the signal path of the
+//! receivers' flows.
+//!
+//! Why a separate file: the host contract (wbs_plugin) is one job, apart from the rack (lib.rs). The host calls
+//! `plug` once.
 
 use wbs_plugin::reply::{loads_obj, refused};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
+/// The NDI plugin for the host.
+///
+/// Why: the host sends each GET and POST on /api/ndi to this plugin and lists its devices.
 struct NdiPlugin;
 
 impl Plugin for NdiPlugin {
     wbs_plugin::endpoints!();
+    /// Gives the plugin's name, "ndi". Why: the host lists and logs the plugin by this name.
     fn name(&self) -> &'static str {
         "ndi"
     }
+    /// Gives the transmitters and the receivers as devices. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Answers GET /api/ndi with the rack. Why: the face polls this path.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         (path == "/api/ndi").then(|| Ok(json_reply(&crate::status())))
     }
+    /// Applies a POST /api/ndi. It refuses a POST that turns a transmitter on while the install profile allows no
+    /// transmitter.
+    ///
+    /// Why: an install without transmit rights must not send audio onto the network.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/ndi").then(|| {
             let d = loads_obj(body)?;
@@ -28,19 +42,23 @@ impl Plugin for NdiPlugin {
     }
 }
 
-/// Plug NDI into the host.
+/// Connects NDI to the host: the plugin, the signal path and the parameters. After 3 s, it starts the rack.
+///
+/// Why: the host calls this once at start. The rack needs the MXL engine, which is not ready at once.
 pub fn plug() {
     wbs_plugin::register(&NdiPlugin);
     wbs_plugin::path::provide(hop);
     wbs_plugin::params::declare(params());
-    // the receivers' flows once the MXL engine is up
+    // The receivers make their flows, so the rack waits until the MXL engine runs.
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });
 }
 
-/// The signal path of a receiver's flow (wbs_plugin::path): the NDI source it takes.
+/// Gives the signal path of a receiver's flow (wbs_plugin::path): the NDI source that it takes.
+///
+/// Why: the router shows where each flow comes from. For wbs-ndi-rx<n>, that is the NDI source.
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
     let n: usize = flow.strip_prefix("wbs-ndi-rx")?.parse().ok()?;
@@ -53,7 +71,9 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     )))
 }
 
-/// NDI's parameters for the registry (IS-07, IS-12, the API card, LOGIC): ndi/….
+/// Gives NDI's parameters (ndi/…) for the registry: 4 for each slot.
+///
+/// Why: IS-07, IS-12, the API card and LOGIC read and write the rack through these parameters.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
     const M: &str = "ndi";
@@ -71,6 +91,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
 
 #[cfg(test)]
 mod tests {
+    /// Checks that each slot has four parameters.
     #[test]
     fn four_params_a_slot() {
         assert_eq!(super::params().len(), 4 * crate::SLOTS);

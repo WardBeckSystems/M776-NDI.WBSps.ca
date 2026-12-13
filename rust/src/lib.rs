@@ -1,44 +1,74 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! NDI® audio in and out of the MXL pool (the XTM's MOIP → NDI rack; user, 2026-12-12: "in the MOIP i would like to
-//! use the NDI SDK to transmit and recieve NDI"). Built on the NDI SDK's runtime, loaded when the Tap starts (ndi.rs);
-//! without it the rack says so and nothing else changes.
+//! NDI® audio in and out of the MXL pool. The XTM shows it as the MOIP → NDI rack.
 //!
-//!   NDI TX 1 … 4   transmitters: each sends one MXL flow (any width, its rate) as an NDI audio source named
-//!               "<THIS MACHINE> (<NAME>)". SEND on/off; refused while the install profile allows no transmitter.
-//!   NDI RX 1 … 4   receivers: each takes one NDI source (audio only, video never asked for) and writes it into
-//!               the MXL pool as wbs-ndi-rx<n> ("NDI RX n"), as wide as the source and at its rate. The flow is
-//!               always there (silence while nothing comes), so the router and the receivers can patch it.
+//! Why: the user asked for NDI in the MOIP (user, 2026-12-12: "in the MOIP i would like to use the NDI SDK to
+//! transmit and recieve NDI"). This crate uses the NDI SDK's runtime. The Tap loads the runtime when it starts
+//! (ndi.rs). When the runtime is not installed, the rack shows that, and nothing else changes.
 //!
-//! GET  /api/ndi    {runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...]}
-//! POST /api/ndi    {"tx": {"n": 1, "enable": true, "src": "<flow id>", "name": "WBS NDI 1"}}
-//!                  {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
-//! Kept in ndi.json beside the log.
+//! This file holds the rack's state, its API and its start. Other files:
+//! - tx.rs: the transmitters (NDI TX 1 … 4).
+//! - rx.rs: the receivers (NDI RX 1 … 4).
+//! - store.rs: the settings in ndi.json.
+//! - plugin.rs: the plugin that connects the crate to the Tap host.
+//!
+//! The modules:
+//! - NDI TX 1 … 4: each transmitter sends one MXL flow (any width, at its rate) as an NDI audio source. The source
+//!   name is "<THIS MACHINE> (<NAME>)". SEND is on or off. The Tap refuses SEND while the install profile allows
+//!   no transmitter.
+//! - NDI RX 1 … 4: each receiver takes one NDI source (audio only, it never asks for video). It writes the audio
+//!   into the MXL pool as wbs-ndi-rx<n> ("NDI RX n"), as wide as the source and at its rate. The flow is always
+//!   there (silence while no audio comes), so that the router and the receivers can patch it.
+//!
+//! API:
+//! - GET  /api/ndi: {runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...], refused}
+//! - POST /api/ndi: {"tx": {"n": 1, "enable": true, "src": "<flow id>", "name": "WBS NDI 1"}}
+//! - POST /api/ndi: {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
+//!
+//! The Tap keeps the settings in ndi.json beside the log.
 
 pub mod ndi;
 mod plugin;
+mod rx;
+mod store;
+mod tx;
 pub use plugin::plug;
 
 use serde_json::{json, Map, Value};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_mxl::MxlFlow;
+use wbs_rackio::lock;
 
-/// Transmitters and receivers in the rack.
+/// The number of transmitters, and the number of receivers, in the rack.
+///
+/// Why: the rack has four of each. The API, the parameters and the face all count to this number.
 pub const SLOTS: usize = 4;
 
+/// Gives the MXL flow id of receiver `n` (1 … 4): "wbs-ndi-rx<n>".
+///
+/// Why: the router, the signal path and the devices list find a receiver's audio by this id.
 pub fn rx_flow_id(n: usize) -> String {
     format!("wbs-ndi-rx{n}")
 }
+
+/// Gives the label of receiver `n`'s flow: "NDI RX <n>".
+///
+/// Why: the router and the meters show this label for the flow.
 fn rx_label(n: usize) -> String {
     format!("NDI RX {n}")
 }
+
+/// Gives the default NDI name of transmitter `n`: "WBS NDI <n>".
+///
+/// Why: a transmitter must have a name on the network. The Tap uses this name when the user gives none.
 fn default_tx_name(n: usize) -> String {
     format!("WBS NDI {n}")
 }
 
+/// The settings and the live state of one transmitter.
+///
+/// Why: the API, the face and the transmitter thread share this state through the rack's mutex.
 #[derive(Default)]
 struct Tx {
     enable: bool,
@@ -50,9 +80,13 @@ struct Tx {
     connections: i32,
     peak: Vec<f32>,
     error: String,
+    /// Tells the running thread to stop. Each start replaces it.
     stop: Option<Arc<AtomicBool>>,
 }
 
+/// The settings and the live state of one receiver.
+///
+/// Why: the API, the face and the receiver thread share this state through the rack's mutex.
 #[derive(Default)]
 struct Rx {
     enable: bool,
@@ -60,19 +94,28 @@ struct Rx {
     channels: usize,
     rate: u32,
     connections: i32,
+    /// The time of the last audio frame. The API gives its age as `age_s`.
     last: Option<Instant>,
     flow: Option<Arc<MxlFlow>>,
     peak: Vec<f32>,
     error: String,
+    /// Tells the running thread to stop. Each start replaces it.
     stop: Option<Arc<AtomicBool>>,
 }
 
+/// The whole rack: the transmitters, the receivers and the NDI sources that the finder hears.
+///
+/// Why: one mutex holds all the rack's state, so that the API reads one consistent picture.
 struct State {
     tx: Vec<Tx>,
     rx: Vec<Rx>,
+    /// (name, url) of each NDI source, sorted by name.
     sources: Vec<(String, String)>,
 }
 
+/// Gives the rack's state. The first call makes it.
+///
+/// Why: the API, the threads and the store use the same state. A static makes it available to all of them.
 fn st() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
@@ -84,10 +127,16 @@ fn st() -> &'static Mutex<State> {
     })
 }
 
+/// Changes peak values (linear, 1.0 = 0 dBFS) into dBFS with one decimal. A value below 1e-6 gives −120.
+///
+/// Why: the face's meters take dBFS.
 fn db(v: &[f32]) -> Vec<f64> {
     v.iter().map(|p| if *p > 1e-6 { (20.0 * (*p as f64).log10() * 10.0).round() / 10.0 } else { -120.0 }).collect()
 }
 
+/// Gives the state of the NDI runtime as JSON: {loaded, version, path, error}.
+///
+/// Why: the face shows NO NDI and the reason when the runtime is not loaded.
 fn runtime() -> Value {
     match ndi::lib() {
         Ok(n) => json!({"loaded": true, "version": n.version(), "path": n.path, "error": ""}),
@@ -95,6 +144,9 @@ fn runtime() -> Value {
     }
 }
 
+/// Gives the whole rack as JSON (the reply to GET /api/ndi).
+///
+/// Why: the face, the plugin's signal path and the parameters read all their values from this reply.
 pub fn status() -> Value {
     let g = lock(st());
     let refused = wbs_common::profile::refuse_transmit();
@@ -116,7 +168,9 @@ pub fn status() -> Value {
     json!({"runtime": runtime(), "sources": sources, "tx": tx, "rx": rx, "refused": refused})
 }
 
-/// Every transmitter and receiver as a device (GET /api/plugins).
+/// Gives each transmitter and each receiver as a device (for GET /api/plugins).
+///
+/// Why: the host lists every device of every plugin, with the flows that it reads and writes.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let g = lock(st());
     let mut d: Vec<wbs_plugin::Device> = g.tx.iter().enumerate().map(|(k, t)| wbs_plugin::Device {
@@ -142,17 +196,25 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     d
 }
 
+/// Reads the slot number `n` (1 … 4) of a POST and gives its index (0 … 3).
+///
+/// Why: each POST names one transmitter or one receiver. A wrong number gives an error, not a panic.
 fn slot(d: &Map<String, Value>) -> Result<usize, String> {
     let n = d.get("n").and_then(Value::as_u64).ok_or("n: 1 … 4")? as usize;
     if (1..=SLOTS).contains(&n) { Ok(n - 1) } else { Err(format!("n: 1 … {SLOTS}")) }
 }
 
-/// Would this POST start a transmitter? (refused while the install profile allows none)
+/// Tells if this POST turns a transmitter on.
+///
+/// Why: the plugin refuses such a POST while the install profile allows no transmitter.
 pub fn would_start(d: &Map<String, Value>) -> bool {
     d.get("tx").and_then(Value::as_object).and_then(|t| t.get("enable")).and_then(Value::as_bool) == Some(true)
 }
 
-/// Apply one POST; the reply is the rack.
+/// Applies one POST /api/ndi, saves the settings and gives the rack (as `status`).
+///
+/// Why: this is the only path that changes a transmitter or a receiver. It starts the thread again only when a
+/// setting that the thread uses changes.
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     if let Some(t) = d.get("tx").and_then(Value::as_object) {
         let k = slot(t)?;
@@ -178,7 +240,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             }
         }
         if restart {
-            run_tx(k);
+            tx::run(k);
         }
     }
     if let Some(r) = d.get("rx").and_then(Value::as_object) {
@@ -198,17 +260,16 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             }
         }
         if restart {
-            run_rx(k);
+            rx::run(k);
         }
     }
-    save();
+    store::save();
     Ok(status())
 }
 
-// ---------------------------------------------------------------------------
-// the finder: one, for the rack's source lists
-// ---------------------------------------------------------------------------
-
+/// Starts one finder thread. Each 1 s, it puts the NDI sources that it hears into the rack's state.
+///
+/// Why: the face's SOURCE list shows these sources. One finder serves all four receivers.
 fn run_finder() {
     std::thread::Builder::new().name("ndi-find".into()).spawn(|| {
         let Some(f) = ndi::Finder::new() else { return };
@@ -221,271 +282,20 @@ fn run_finder() {
     }).ok();
 }
 
-// ---------------------------------------------------------------------------
-// transmitters
-// ---------------------------------------------------------------------------
-
-fn run_tx(k: usize) {
-    let stop = Arc::new(AtomicBool::new(false));
-    let old = lock(st()).tx[k].stop.replace(stop.clone());
-    if let Some(s) = old {
-        s.store(true, Ordering::Release);
-    }
-    let (enable, src) = { let g = lock(st()); (g.tx[k].enable, g.tx[k].src.clone()) };
-    {
-        let mut g = lock(st());
-        let t = &mut g.tx[k];
-        t.connections = 0;
-        t.peak.clear();
-        t.error.clear();
-        if !enable || src.is_empty() {
-            t.channels = 0;
-            return;
-        }
-    }
-    std::thread::Builder::new().name(format!("ndi-tx{}", k + 1)).spawn(move || tx_worker(k, &stop)).ok();
-}
-
-fn tx_worker(k: usize, stop: &AtomicBool) {
-    let (src, name) = { let g = lock(st()); (g.tx[k].src.clone(), g.tx[k].name.clone()) };
-    let mut r: Option<Reader> = None;
-    let mut sender: Option<ndi::Sender> = None;
-    let mut cursor = 0usize;
-    let mut tries = Instant::now() - Duration::from_secs(10);
-    let mut counted = Instant::now();
-    while !stop.load(Ordering::Acquire) {
-        // the install profile allows no transmitter: the sender goes (enable kept)
-        if wbs_common::profile::refuse_transmit().is_some() {
-            sender = None;
-            std::thread::sleep(Duration::from_millis(250));
-            continue;
-        }
-        if r.is_none() && tries.elapsed() >= Duration::from_secs(1) {
-            tries = Instant::now();
-            match Reader::open(&src) {
-                Some(x) if (1..=MAX_CHANNELS).contains(&x.channels()) => {
-                    cursor = x.head().unwrap_or(0);
-                    let mut g = lock(st());
-                    let t = &mut g.tx[k];
-                    t.src_label = x.label();
-                    t.channels = x.channels();
-                    t.rate = x.rate();
-                    t.error.clear();
-                    r = Some(x);
-                }
-                Some(x) => lock(st()).tx[k].error = format!("INPUT: {} channels (1 … {MAX_CHANNELS})", x.channels()),
-                None => lock(st()).tx[k].error = format!("INPUT: {src} not found"),
-            }
-        }
-        let Some(x) = &r else {
-            std::thread::sleep(Duration::from_millis(50));
-            continue;
-        };
-        if sender.is_none() {
-            match ndi::lib() {
-                Err(e) => {
-                    lock(st()).tx[k].error = e.to_string();
-                    std::thread::sleep(Duration::from_secs(1));
-                    continue;
-                }
-                Ok(_) => match ndi::Sender::new(&name) {
-                    Some(s) => {
-                        wbs_log::info("ndi", &format!("NDI TX {}: sending {src} as NDI \"{name}\"", k + 1));
-                        sender = Some(s);
-                    }
-                    None => {
-                        lock(st()).tx[k].error = "the NDI sender could not be made".into();
-                        std::thread::sleep(Duration::from_secs(1));
-                        continue;
-                    }
-                },
-            }
-        }
-        let Some(head) = x.head() else {
-            r = None;
-            continue;
-        };
-        let len = x.len().max(1);
-        let mut a = (head + len - cursor) % len;
-        if a > MAX_BLOCK {
-            cursor = (head + len - MAX_BLOCK) % len;
-            a = MAX_BLOCK;
-        }
-        if a == 0 {
-            std::thread::sleep(Duration::from_millis(2));
-            continue;
-        }
-        let block = x.read(cursor, a);
-        cursor = (cursor + a) % len;
-        if let Some(s) = &sender {
-            s.send(x.rate(), &block);
-            let mut g = lock(st());
-            peaks(&block, &mut g.tx[k].peak);
-            if counted.elapsed() >= Duration::from_millis(500) {
-                counted = Instant::now();
-                g.tx[k].connections = s.connections();
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// receivers
-// ---------------------------------------------------------------------------
-
-/// The receiver's flow at this width and rate (made again on a change).
-fn rx_flow(k: usize, ch: usize, rate: u32) -> Arc<MxlFlow> {
-    {
-        let g = lock(st());
-        if let Some(f) = &g.rx[k].flow {
-            if f.channel_count == ch && f.sample_rate == rate {
-                return f.clone();
-            }
-        }
-    }
-    let e = engine();
-    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &rx_flow_id(k + 1), &rx_label(k + 1), rate, ch, rate as usize * RING_S, 256, "rack"));
-    wbs_mxl::register_flow(f.clone());
-    let mut g = lock(st());
-    if let Some(old) = g.rx[k].flow.replace(f.clone()) {
-        old.close();
-    }
-    g.rx[k].channels = ch;
-    g.rx[k].rate = rate;
-    f
-}
-
-fn run_rx(k: usize) {
-    let stop = Arc::new(AtomicBool::new(false));
-    let old = lock(st()).rx[k].stop.replace(stop.clone());
-    if let Some(s) = old {
-        s.store(true, Ordering::Release);
-    }
-    {
-        let mut g = lock(st());
-        let r = &mut g.rx[k];
-        r.last = None;
-        r.connections = 0;
-        r.peak.clear();
-        r.error.clear();
-    }
-    std::thread::Builder::new().name(format!("ndi-rx{}", k + 1)).spawn(move || rx_worker(k, &stop)).ok();
-}
-
-fn rx_worker(k: usize, stop: &AtomicBool) {
-    let (enable, source) = { let g = lock(st()); (g.rx[k].enable, g.rx[k].source.clone()) };
-    // the flow is always there for the router: silence at 48 kHz stereo until a source sets its shape
-    let (ch, rate) = { let g = lock(st()); (g.rx[k].channels.max(2), if g.rx[k].rate == 0 { 48000 } else { g.rx[k].rate }) };
-    let mut flow = rx_flow(k, ch, rate);
-    let mut recv: Option<ndi::Receiver> = None;
-    let mut quiet = Instant::now();
-    let mut counted = Instant::now();
-    let mut tries = Instant::now() - Duration::from_secs(10);
-    while !stop.load(Ordering::Acquire) {
-        if enable && !source.is_empty() && recv.is_none() && tries.elapsed() >= Duration::from_secs(1) {
-            tries = Instant::now();
-            match ndi::lib() {
-                Err(e) => lock(st()).rx[k].error = e.to_string(),
-                Ok(_) => match ndi::Receiver::new(&source, &format!("WBS NDI RX {}", k + 1)) {
-                    Some(x) => {
-                        wbs_log::info("ndi", &format!("NDI RX {}: receiving NDI \"{source}\" into {}", k + 1, rx_flow_id(k + 1)));
-                        lock(st()).rx[k].error.clear();
-                        recv = Some(x);
-                    }
-                    None => lock(st()).rx[k].error = format!("could not receive \"{source}\""),
-                },
-            }
-        }
-        let got = match &recv {
-            Some(x) => match x.capture(50) {
-                Ok(a) => a,
-                Err(ndi::Lost) => {
-                    lock(st()).rx[k].error = format!("\"{source}\": connection lost");
-                    recv = None;
-                    None
-                }
-            },
-            None => {
-                std::thread::sleep(Duration::from_millis(20));
-                None
-            }
-        };
-        if let Some(a) = got {
-            let ch = a.chans.len().min(MAX_CHANNELS);
-            if ch != flow.channel_count || a.rate != flow.sample_rate {
-                flow = rx_flow(k, ch, a.rate);
-            }
-            wbs_mxl::write_planar(&flow, &a.chans[..ch]);
-            let f: Vec<Vec<f32>> = a.chans.iter().take(ch).map(|c| c.iter().map(|v| *v as f32).collect()).collect();
-            let mut g = lock(st());
-            peaks(&f, &mut g.rx[k].peak);
-            g.rx[k].last = Some(Instant::now());
-            quiet = Instant::now();
-        } else if quiet.elapsed() >= Duration::from_millis(20) {
-            // nothing came: silence on the clock, so readers of the flow run on
-            let n = ((flow.sample_rate as f64 * quiet.elapsed().as_secs_f64()) as usize).min(MAX_BLOCK);
-            quiet = Instant::now();
-            wbs_mxl::write_planar(&flow, &vec![vec![0.0f64; n]; flow.channel_count]);
-            let mut g = lock(st());
-            let held = &mut g.rx[k].peak;
-            for p in held.iter_mut() {
-                *p *= 0.9;
-            }
-        }
-        if counted.elapsed() >= Duration::from_millis(500) {
-            counted = Instant::now();
-            lock(st()).rx[k].connections = recv.as_ref().map_or(0, |x| x.connections());
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// kept
-// ---------------------------------------------------------------------------
-
-fn file() -> PathBuf {
-    wbs_log::log_path().with_file_name("ndi.json")
-}
-
-fn save() {
-    let v = {
-        let g = lock(st());
-        json!({
-            "tx": g.tx.iter().map(|t| json!({"enable": t.enable, "src": t.src, "name": t.name})).collect::<Vec<_>>(),
-            "rx": g.rx.iter().map(|r| json!({"enable": r.enable, "source": r.source})).collect::<Vec<_>>(),
-        })
-    };
-    if let Err(e) = std::fs::write(file(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
-        wbs_log::warn("ndi", &format!("could not save {}: {e}", file().display()));
-    }
-}
-
-fn load() {
-    let Some(v) = std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
-    let mut g = lock(st());
-    for (k, t) in v["tx"].as_array().into_iter().flatten().take(SLOTS).enumerate() {
-        let x = &mut g.tx[k];
-        x.enable = t["enable"].as_bool().unwrap_or(false);
-        x.src = t["src"].as_str().unwrap_or_default().to_string();
-        x.name = t["name"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| default_tx_name(k + 1));
-    }
-    for (k, r) in v["rx"].as_array().into_iter().flatten().take(SLOTS).enumerate() {
-        g.rx[k].enable = r["enable"].as_bool().unwrap_or(false);
-        g.rx[k].source = r["source"].as_str().unwrap_or_default().to_string();
-    }
-}
-
-/// The rack as it was saved: the receivers' flows always there, the senders and receivers that were on, on again.
+/// Starts the rack as it was saved. The receivers' flows are always there. The transmitters and receivers that
+/// were on start again.
+///
+/// Why: the Tap calls this once at start, so that the rack comes back after a restart.
 pub fn start() {
-    load();
+    store::load();
     if ndi::lib().is_ok() {
         run_finder();
     } else if let Err(e) = ndi::lib() {
         wbs_log::info("ndi", e);
     }
     for k in 0..SLOTS {
-        run_tx(k);
-        run_rx(k);
+        tx::run(k);
+        rx::run(k);
     }
 }
 
@@ -493,6 +303,7 @@ pub fn start() {
 mod tests {
     use super::*;
 
+    /// Checks that the devices list has four transmitters, then four receivers, and the receivers' flows.
     #[test]
     fn devices_four_senders_four_receivers() {
         let d = devices();
@@ -501,6 +312,7 @@ mod tests {
         assert_eq!(d[4].writes, ["wbs-ndi-rx1"]);
     }
 
+    /// Checks that a POST must name a slot from 1 to 4, and that `would_start` finds a transmitter that turns on.
     #[test]
     fn a_post_names_its_slot() {
         let bad: Map<String, Value> = serde_json::from_str(r#"{"n": 5}"#).unwrap();

@@ -1,39 +1,72 @@
 # NDI: NDI® audio in and out of the MXL pool
 
-Eight Ward-Beck modules that carry audio over NDI, built on the NDI SDK's runtime.
-The XTM shows them under **MOIP → NDI**, and the Ward-Beck Audio Tap runs them (`/api/ndi`).
+NDI.WBSps.ca holds eight Ward-Beck modules that send and receive audio over NDI. The modules use the NDI SDK's
+runtime.
+
+- The XTM shows them under **MOIP → NDI**.
+- The Ward-Beck Audio Tap runs them (`/api/ndi`, crate `wbs-ndi`).
+- The user asked for them (user, 2026-12-12: "in the MOIP i would like to use the NDI SDK to transmit and recieve NDI").
 
 | Module | What it does |
 |---|---|
-| **NDI SEND 1 … 4** | Each sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`, as wide as the flow and at its rate, planar 32-bit float. SEND is refused while the install profile allows no transmitter. |
-| **NDI RECEIVE 1 … 4** | Each joins one NDI source (audio only: no video is asked for) and writes it into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), as wide as the source and at its rate. The flow is always there, silent until audio comes, so the router and the receivers can patch it. |
+| **NDI SEND 1 … 4** | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
+| **NDI RECEIVE 1 … 4** | Joins one NDI source (audio only: it asks for no video). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
+
+## Controls
+
+NDI SEND (a transmitter):
+
+| Control | What it does |
+|---|---|
+| NAME | Yellow screen: the name on the network (max. 32 characters). Click it to type a name. An empty name gives `WBS NDI <n>`. |
+| INPUT | The MXL flow that it sends. Green while it sends. Click it to see the list of flows. The list has no `wbs-ndi-rx<n>` flows, because they make a loop. A pick turns SEND on. |
+| SEND | Turns the NDI source on and off. The lamp is green while it sends and red on an error. |
+| TAKEN BY | The number of NDI receivers that take the source (`<n> RX`), or `OFF`. |
+| Meter | One micro POD-22 bar for each channel (max. 8), in pairs. |
+
+NDI RECEIVE (a receiver):
+
+| Control | What it does |
+|---|---|
+| SOURCE | The NDI source that it takes. Click it to see each source that the finder hears. A source that is not heard shows `(NOT HEARD)`. A pick turns RECEIVE on; `NO SOURCE` turns it off. |
+| RECEIVE | Joins the source and lets it go. The lamp is green while audio comes (a frame in the last 1 s) and red on an error. |
+| OUT | The MXL flow that it writes (`NDI RX <n>`, id `wbs-ndi-rx<n>`). Green while audio comes. |
+| Meter | One micro POD-22 bar for each channel (max. 8), in pairs. |
+
+Without the NDI runtime, each module shows the yellow **NO NDI** alarm, and SEND and RECEIVE do not operate.
+Without the Tap, each module shows **NO TAP**.
 
 ## Level
 
-NDI's float 1.0 is +4 dBu (20 dB of headroom above it); the MXL pool is SMPTE RP 155, +4 dBu = −20 dBFS. The
-senders lift by 20 dB and the receivers drop by 20 dB, so a −20 dBFS tone reads +4 dBu in any NDI tool and back.
+| NDI | Analogue | MXL pool |
+|---|---|---|
+| float 1.0 | +4 dBu | −20 dBFS (0.1) |
+
+- In NDI, float 1.0 is +4 dBu, with 20 dB of headroom above it (the SDK's documented level).
+- The MXL pool uses SMPTE RP 155: +4 dBu = −20 dBFS.
+- The senders add 20 dB, and the receivers remove 20 dB (`NDI_TO_MXL` = 0.1 in `rust/src/ndi.rs`).
+- Thus a −20 dBFS tone in the MXL pool reads +4 dBu in each NDI tool, and comes back at −20 dBFS.
 
 ## The NDI runtime
 
-Nothing from the NDI SDK is in this repo. The Tap loads the runtime when it starts (`rust/src/ndi.rs`) and binds only
-the calls it uses: the finder, the audio receiver and the audio sender (SDK v5 / v6). Without it, the rack shows
-**NO NDI** and nothing else changes. Where it looks, first found wins:
+This repo holds no file from the NDI SDK. The Tap loads the runtime when it starts (`rust/src/ndi.rs`). It uses only
+these calls: the finder, the audio receiver and the audio sender (SDK v5 / v6). Without the runtime, the rack shows
+**NO NDI**, and nothing else changes.
 
-| | |
+The Tap looks for the library in this order. The first library found is used:
+
+| Where | Path |
 |---|---|
-| any | `WBS_NDI_LIB` (a full path), then `$NDI_RUNTIME_DIR_V6` / `$NDI_RUNTIME_DIR_V5` |
-| Linux | `libndi.so.6`, `libndi.so.5`, `libndi.so` on the loader's path, `/usr/local/lib`, `~/NDI SDK for Linux/lib/x86_64-linux-gnu` |
-| macOS | `/usr/local/lib/libndi.dylib`, `/Library/NDI SDK for Apple/lib/macOS/libndi.dylib` |
+| Each OS | `WBS_NDI_LIB` (a full path), then `$NDI_RUNTIME_DIR_V6`, then `$NDI_RUNTIME_DIR_V5` |
+| Linux | `libndi.so.6`, `libndi.so.5`, `libndi.so` on the loader's path, then `/usr/local/lib/libndi.so.6`, `/usr/local/lib/libndi.so`, then `~/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6` |
+| macOS | `/usr/local/lib/libndi.dylib`, `/Library/NDI SDK for Apple/lib/macOS/libndi.dylib`, `libndi.dylib` |
 | Windows | `Processing.NDI.Lib.x64.dll` (the NDI Tools / runtime installer sets `NDI_RUNTIME_DIR_V6`) |
 
-Get the runtime or SDK from [ndi.video](https://ndi.video/for-developers/ndi-sdk/); it carries its own licence, which
-the person installing it accepts.
+Get the runtime or the SDK from [ndi.video](https://ndi.video/for-developers/ndi-sdk/). It has its own licence, which
+the person who installs it accepts.
 
-## Layout
-
-- `web/`: the XTM faces (`index.ts`, the state in `ndi.ts`, `ndi.css`)
-- `rust/`: the Tap crate `wbs-ndi`. `ndi.rs` binds the runtime (the SDK's C structures, checked by a test); `lib.rs`
-  holds the finder, the senders and the receivers.
+On the development machine, the runtime is in `~/NDI SDK for Linux`. A test on 2026-12-12 sent a reference tone on
+NDI SEND 1 to NDI RECEIVE 1. The tone came back at the same level (unity gain).
 
 ## API
 
@@ -43,6 +76,49 @@ POST /api/ndi   {"tx": {"n": 1, "enable": true, "src": "<MXL flow id>", "name": 
 POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 ```
 
-Kept in `ndi.json` beside the Tap's log.
+`GET` fields:
 
-NDI® is a registered trademark of Vizrt NDI AB. Licensed under the Apache License 2.0 (see LICENSE and NOTICE).
+| Field | Contents |
+|---|---|
+| `runtime` | `loaded`, `version`, `path` of the library, `error` (the reason when it did not load) |
+| `sources` | Each NDI source that the finder hears: `name`, `url` |
+| `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error` |
+| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `receiving`, `dbfs[]`, `error` |
+| `refused` | The reason when the install profile allows no transmitter, else `null` |
+
+`POST` fields (each POST changes one `tx` or one `rx`, or one of each; the reply is the `GET` reply):
+
+| Field | Values |
+|---|---|
+| `n` | 1 … 4 |
+| `tx.enable`, `rx.enable` | `true` or `false` |
+| `tx.src` | An MXL flow id, or `""` for no input |
+| `tx.name` | Text, max. 32 characters (`""` gives `WBS NDI <n>`) |
+| `rx.source` | An NDI source name, or `""` for no source |
+
+The Tap keeps the settings in `ndi.json` beside its log. The parameters `ndi/tx<n>/enable`, `ndi/tx<n>/src`,
+`ndi/rx<n>/enable` and `ndi/rx<n>/source` give the same settings to IS-07, IS-12, the API card and LOGIC.
+
+## Files
+
+| File | Job |
+|---|---|
+| `rust/src/lib.rs` | The rack's state, `GET`/`POST /api/ndi`, the devices list, the finder and the start |
+| `rust/src/tx.rs` | The transmitter threads: an MXL flow out as an NDI source |
+| `rust/src/rx.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
+| `rust/src/store.rs` | The settings in `ndi.json` |
+| `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test) |
+| `rust/src/plugin.rs` | The plugin for the Tap host: the route, the signal path and the parameters |
+| `rust/build.rs` | Writes the plugin's endpoint catalogue |
+| `web/index.ts` | The face: the NDI SEND and NDI RECEIVE modules and their clicks |
+| `web/ndi.ts` | The face's state: the poll of `GET /api/ndi` and the `POST`s |
+| `web/ndi.css` | The face's styles |
+| `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
+
+The face imports the micro POD-22 meter through the XTM shell (`src/meters/pod22.ts`), not from POD22.WBSps.ca.
+
+## Licence
+
+Licensed under the Apache License 2.0 (see LICENSE and NOTICE). © 2016 Tony Kuzub, contributor and maintainer.
+
+NDI® is a registered trademark of Vizrt NDI AB.

@@ -1,6 +1,7 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
-/* The NDI rack (NDI.WBSps.ca/web/index.ts): four transmitters, four receivers. Materials and ink from the theme tokens;
-   the meters are the transmitters' micro POD-22 bars (.rc-tx-bars). */
+/* The styles of the NDI rack (NDI.WBSps.ca/web/index.ts): four transmitters and four receivers.
+   Why a separate file: the face's layout only. The materials and the ink come from the theme tokens.
+   The meters use the micro POD-22 bars of the transmitters (.rc-tx-bars). */
 .ndi-mod { gap: 4px; }
 .ndi-mod .dm-name { max-width: none; }
 .ndi-screen { display: block; cursor: pointer; }

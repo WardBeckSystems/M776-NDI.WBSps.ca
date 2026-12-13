@@ -1,22 +1,36 @@
 # Test: NDI
 
-## Automated
+## Automated test
 
-From the XTM ([XTM.WBSps.ca](https://github.com/WardBeckSystems/XTM.WBSps.ca)):
+Run this command in the XTM ([XTM.WBSps.ca](https://github.com/WardBeckSystems/XTM.WBSps.ca)):
 
 ```sh
 node tools/module-test.mjs NDI.WBSps.ca
 ```
 
-It runs [test/module-test.json](test/module-test.json): `cargo test -p wbs-ndi` (the SDK's structure layouts, planar
-audio read per channel, the slots, the parameters), the XTM headless on MOIP → NDI, and `GET /api/ndi` when the Tap
-answers.
+The command uses [test/module-test.json](test/module-test.json). It checks these items:
 
-## By hand (needs the NDI runtime)
+| Check | What it checks |
+|---|---|
+| `cargo test -p wbs-ndi` | The sizes and offsets of the SDK's C structures. The planar read of each channel, and the level change (NDI 1.0 = MXL 0.1). The slot numbers 1 … 4 of a POST. The devices list (4 transmitters, 4 receivers). The 4 parameters of each slot. |
+| The XTM, headless, on MOIP → NDI | 8 modules: 4 `.ndi-tx` and 4 `.ndi-rx` |
+| `GET /api/ndi` (only when the Tap answers) | The keys `runtime`, `sources`, `tx`, `rx` |
 
-1. MOIP → NDI. No **NO NDI** alarm on the modules: the runtime loaded (`GET /api/ndi` → `.runtime.version`).
-2. On NDI SEND 1 click INPUT and pick a tone flow: SEND lights, the lamp goes green, the bars move.
-3. On NDI RECEIVE 1 click SOURCE: `<THIS MACHINE> (WBS NDI 1)` is listed. Pick it: RECEIVE lights, the lamp goes green,
-   the bars follow the sender's, NDI SEND 1 reads `1 RX`.
-4. ROUTING: `NDI RX 1` (wbs-ndi-rx1) is a source; patch it to a monitor and hear the tone.
-5. NDI Studio Monitor or any NDI receiver on the network hears `<THIS MACHINE> (WBS NDI 1)`.
+These checks need no NDI runtime.
+
+## Test by hand
+
+You need the NDI runtime (see [README.md](README.md#the-ndi-runtime)).
+
+1. Open MOIP → NDI. Make sure that no module shows the **NO NDI** alarm. `GET /api/ndi` → `.runtime.version`
+   shows the runtime's version.
+2. On NDI SEND 1, click INPUT and pick a tone flow. Make sure that SEND comes on, the lamp is green and the bars move.
+3. On NDI RECEIVE 1, click SOURCE. Make sure that `<THIS MACHINE> (WBS NDI 1)` is in the list. Pick it.
+4. Make sure that RECEIVE comes on, the lamp is green, and the bars show the same level as NDI SEND 1 (unity gain).
+   NDI SEND 1 shows `1 RX`.
+5. Open ROUTING. Make sure that `NDI RX 1` (`wbs-ndi-rx1`) is a source. Patch it to a monitor and listen to the tone.
+6. On another machine, open NDI Studio Monitor or another NDI receiver. Make sure that it gets
+   `<THIS MACHINE> (WBS NDI 1)`. A −20 dBFS tone reads +4 dBu.
+
+Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI SEND 1 came back
+on NDI RECEIVE 1 at the same level.

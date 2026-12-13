@@ -1,17 +1,23 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * The NDI rack (MOIP → NDI; user, 2026-12-12: "in the MOIP i would like to use the NDI SDK to transmit and recieve
- * NDI"). Four transmitters, four receivers, one module each. NDI® is a registered trademark of Vizrt NDI AB.
+ * The face of the NDI rack (MOIP → NDI): four transmitters and four receivers, one module each.
  *
- * NDI SEND (transmitter)
- *   NAME      yellow: the name it has on the network ("<THIS MACHINE> (<NAME>)"); click to type
- *   INPUT     the MXL flow it sends (green while sending); a click lists the flows
- *   SEND      on: an NDI audio source; the lamp green while sending, the screen under it how many take it
- * NDI RECEIVE (receiver)
- *   SOURCE    the NDI source it takes (a click lists every source the finder hears)
- *   RECEIVE   on: joins it (audio only); the lamp green while audio comes
- *   OUT       its MXL flow, wbs-ndi-rx<n>, for the router and the receivers (always there, silence until audio comes)
- * The meters: the flow's channels, the transmitters' micro POD-22 bars in pairs.
+ * Why: the user asked for NDI in the MOIP (user, 2026-12-12: "in the MOIP i would like to use the NDI SDK to
+ * transmit and recieve NDI"). This file draws the modules and sends the user's clicks. ndi.ts holds the state.
+ * NDI® is a registered trademark of Vizrt NDI AB.
+ *
+ * NDI SEND (a transmitter):
+ * - NAME: yellow. The name of the transmitter on the network ("<THIS MACHINE> (<NAME>)"). Click it to type a name.
+ * - INPUT: the MXL flow that it sends (green while it sends). Click it to see the list of flows.
+ * - SEND: on = an NDI audio source. The lamp is green while it sends. The screen below shows how many receivers take it.
+ *
+ * NDI RECEIVE (a receiver):
+ * - SOURCE: the NDI source that it takes. Click it to see each source that the finder hears.
+ * - RECEIVE: on = it joins the source (audio only). The lamp is green while audio comes.
+ * - OUT: its MXL flow, wbs-ndi-rx<n>, for the router and the receivers. The flow is always there (silence until
+ *   audio comes).
+ *
+ * The meters show the flow's channels on the micro POD-22 bars of the transmitters, in pairs.
  */
 
 import { registerApiHover, type ApiTarget } from '../../src/app/api-hover';
@@ -19,22 +25,33 @@ import { dotName, twoLines, setDotAlarm } from '../../src/views/xtm/lib/dot-name
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
 import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
 import { racks } from '../../src/audio/engine/racks';
-import { Pod22Rack8 } from '../../POD22.WBSps.ca/web/pod22-micro';
+import { Pod22Rack8 } from '../../src/meters/pod22';
 import { ndi, type NdiTx, type NdiRx } from './ndi';
 
+/** Escapes text for HTML. Why: names and sources come from the network and go into innerHTML. */
 const esc = (v: unknown): string =>
   String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+/** The width of each dot-matrix screen, in characters. Why: all screens on the module have the same width. */
 const COLS = 8;
-/** a name on two rows of the screen */
+/** Gives a name on two rows of a dot-matrix screen. Why: NDI names are long, and one row of 8 is too short. */
 const two = (text: string, colour: 'yellow' | 'green' | 'red'): string =>
   `<span class="ndi-two">${twoLines(text, COLS).map((t) => dotName(t || ' ', COLS, '', colour)).join('')}</span>`;
-/** the meter's slots: as many as the flow has channels (2 until it has a shape), in pairs, up to 8 */
+/**
+ * Gives the meter's bar slots: one for each channel of the flow (2 until the width is known), in pairs, max. 8.
+ *
+ * Why: Pod22Rack8 puts one bar into each `[data-meter-ch]` slot.
+ */
 const bars = (id: string, ch: number): string => {
   const n = Math.max(1, Math.min(8, ch || 2));
   return `<div class="rc-tx-bars ndi-bars" data-ndi-bars="${esc(id)}">${Array.from({ length: Math.ceil(n / 2) }, (_, p) =>
     `<span class="rc-tx-pair">${[2 * p, 2 * p + 1].filter((c) => c < n).map((c) => `<div class="rc-tx-bar" data-meter-ch="${c}"></div>`).join('')}</span>`).join('')}</div>`;
 };
 
+/**
+ * Gives the HTML of one NDI SEND module.
+ *
+ * Why: the face draws the rack again from the state at each change. Without a Tap, the module is idle (NO TAP).
+ */
 function txHtml(t: NdiTx): string {
   const on = ndi.online, rt = ndi.a.runtime.loaded;
   const idle = on ? '' : ' ir-idle';
@@ -59,6 +76,11 @@ function txHtml(t: NdiTx): string {
   </section>`;
 }
 
+/**
+ * Gives the HTML of one NDI RECEIVE module.
+ *
+ * Why: the face draws the rack again from the state at each change. Without a Tap, the module is idle (NO TAP).
+ */
 function rxHtml(r: NdiRx): string {
   const on = ndi.online, rt = ndi.a.runtime.loaded;
   const idle = on ? '' : ' ir-idle';
@@ -80,16 +102,26 @@ function rxHtml(r: NdiRx): string {
   </section>`;
 }
 
+/**
+ * The view of the NDI rack: it draws the modules, moves the meters and handles the clicks.
+ *
+ * Why: the XTM shows this view under MOIP → NDI.
+ */
 export class NdiView {
   private meters = new Map<string, Pod22Rack8>();
 
   constructor(private el: HTMLElement) {}
 
+  /**
+   * Connects the view to the state, starts the polls while the view shows and draws the rack.
+   *
+   * Why: the XTM calls this once when it makes the view.
+   */
   build(): this {
     ndi.onChange(() => this.render());
     ndi.onLevels(() => this.levels());
     ndi.watch(this.el);
-    racks.watch(this.el); // the flows for INPUT
+    racks.watch(this.el); // The INPUT list needs the MXL flows.
     this.render();
     this.el.addEventListener('click', (e) => this.click(e));
     this.el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('[role="button"]')) this.click(e); });
@@ -97,6 +129,11 @@ export class NdiView {
     return this;
   }
 
+  /**
+   * Draws all modules again and makes their meters. It does nothing while a dot menu or a dot keyboard is open.
+   *
+   * Why: a new drawing would close the menu or the keyboard while the user works in it.
+   */
   private render(): void {
     if (document.querySelector('.dm-menu, .dm-kbd')) return;
     this.el.innerHTML = `<div class="wbs-bay ir-bay ndi-bay">${ndi.a.tx.map(txHtml).join('')}${ndi.a.rx.map(rxHtml).join('')}</div>`;
@@ -106,13 +143,18 @@ export class NdiView {
     this.levels();
   }
 
-  /** the meters, every poll */
+  /** Moves the meters to the levels of the last poll. Why: a module that does not send or receive shows no level. */
   private levels(): void {
     const lv = (db: number[]) => (db.length ? { peak: db, rms: db } : null);
     for (const t of ndi.a.tx) this.meters.get(`tx${t.n}`)?.render(t.sending ? lv(t.dbfs) : null);
     for (const r of ndi.a.rx) this.meters.get(`rx${r.n}`)?.render(r.receiving ? lv(r.dbfs) : null);
   }
 
+  /**
+   * Handles a click (or Enter / Space) on a module: SEND, RECEIVE, NAME, INPUT or SOURCE.
+   *
+   * Why: one listener on the rack serves all modules, also after each new drawing.
+   */
   private click(e: Event): void {
     const t = e.target as HTMLElement;
     const txEl = t.closest<HTMLElement>('[data-ndi-tx]'), rxEl = t.closest<HTMLElement>('[data-ndi-rx]');
@@ -125,7 +167,7 @@ export class NdiView {
       if (src) {
         e.preventDefault();
         if (dotMenuOpenFrom(src)) { closeDotMenu(); return; }
-        // any flow but the receivers' own (an NDI source sent back out as NDI is a loop)
+        // The list has no receiver flows: an NDI source sent out again as NDI makes a loop.
         const choices: DotChoice[] = [{ value: '', label: 'NO INPUT' }, ...racks.flows
           .filter((f) => !f.id.startsWith('wbs-ndi-rx'))
           .map((f) => ({ value: f.id, label: `${f.label || f.id}${f.channels ? ` (${f.channels})` : ''}`, title: `${f.id} · ${f.rate / 1000} kHz` }))];
@@ -145,6 +187,11 @@ export class NdiView {
     }
   }
 
+  /**
+   * Gives the API call of the control under the pointer (null: not a control of this rack).
+   *
+   * Why: the API hover shows the user the GET and POST of each control.
+   */
   private apiOf(el: Element): ApiTarget | null {
     if (!this.el.contains(el)) return null;
     const h = el as HTMLElement;

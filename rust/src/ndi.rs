@@ -1,21 +1,33 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The NDI® runtime, loaded at run time (never linked, never shipped here): the few calls of the NDI SDK the audio
-//! sender, receiver and finder use. The structures are the SDK's C layouts (Processing.NDI.structs.h, .Find.h,
-//! .Recv.h, .Send.h of SDK v5 / v6). No SDK file is in this repo; the user installs the NDI runtime or SDK, which
-//! carries its own licence. NDI® is a registered trademark of Vizrt NDI AB.
+//! The binding to the NDI® runtime: the finder, the audio receiver and the audio sender.
 //!
-//! Where the library is looked for, first found wins:
-//!   WBS_NDI_LIB                          a full path (override)
-//!   $NDI_RUNTIME_DIR_V6 / _V5            the runtime installers' variable (Windows, and the Linux SDK's)
-//!   Linux    libndi.so.6, libndi.so.5, libndi.so (the loader's path, /usr/local/lib, the SDK's lib/x86_64-linux-gnu)
-//!   macOS    /usr/local/lib/libndi.dylib, /Library/NDI SDK for Apple/lib/macOS/libndi.dylib
-//!   Windows  Processing.NDI.Lib.x64.dll
+//! Why a separate file: this is the only file that calls the NDI SDK. The Tap loads the runtime at run time. It
+//! never links it and this repo never ships it. No SDK file is in this repo. The user installs the NDI runtime or
+//! SDK, which has its own licence. lib.rs, tx.rs and rx.rs use this file.
+//!
+//! The structures are the SDK's C layouts (Processing.NDI.structs.h, .Find.h, .Recv.h, .Send.h of SDK v5 / v6).
+//! A test checks their sizes and offsets.
+//!
+//! The Tap looks for the library in this order. The first library found is used:
+//! - WBS_NDI_LIB: a full path (an override).
+//! - $NDI_RUNTIME_DIR_V6, then $NDI_RUNTIME_DIR_V5: the variable of the runtime installers (Windows, and the Linux SDK).
+//! - Linux: libndi.so.6, libndi.so.5, libndi.so (the loader's path, /usr/local/lib, the SDK's lib/x86_64-linux-gnu).
+//! - macOS: /usr/local/lib/libndi.dylib, /Library/NDI SDK for Apple/lib/macOS/libndi.dylib.
+//! - Windows: Processing.NDI.Lib.x64.dll.
+//!
+//! NDI® is a registered trademark of Vizrt NDI AB.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::OnceLock;
 
+/// An instance handle that the SDK gives (a finder, a receiver or a sender).
+///
+/// Why: the SDK's calls take this opaque pointer. The wrappers below own one each.
 pub type Inst = *mut c_void;
 
+/// NDIlib_source_t: the name and the address of one NDI source.
+///
+/// Why: the finder gives a list of these, and a receiver connects to one.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Source {
@@ -23,6 +35,9 @@ pub struct Source {
     pub p_url_address: *const c_char,
 }
 
+/// NDIlib_find_create_t: the settings of a finder.
+///
+/// Why: `Finder::new` gives these to NDIlib_find_create_v2.
 #[repr(C)]
 pub struct FindCreate {
     pub show_local_sources: bool,
@@ -30,6 +45,9 @@ pub struct FindCreate {
     pub p_extra_ips: *const c_char,
 }
 
+/// NDIlib_recv_create_v3_t: the settings of a receiver.
+///
+/// Why: `Receiver::new` gives these to NDIlib_recv_create_v3. It asks for audio only.
 #[repr(C)]
 pub struct RecvCreateV3 {
     pub source_to_connect_to: Source,
@@ -39,6 +57,9 @@ pub struct RecvCreateV3 {
     pub p_ndi_recv_name: *const c_char,
 }
 
+/// NDIlib_send_create_t: the settings of a sender.
+///
+/// Why: `Sender::new` gives these to NDIlib_send_create.
 #[repr(C)]
 pub struct SendCreate {
     pub p_ndi_name: *const c_char,
@@ -47,7 +68,9 @@ pub struct SendCreate {
     pub clock_audio: bool,
 }
 
-/// NDIlib_audio_frame_v3_t
+/// NDIlib_audio_frame_v3_t: one frame of audio.
+///
+/// Why: the receiver gets audio in this frame, and the sender sends audio in this frame.
 #[repr(C)]
 pub struct AudioFrameV3 {
     pub sample_rate: i32,
@@ -56,13 +79,16 @@ pub struct AudioFrameV3 {
     pub timecode: i64,
     pub fourcc: u32,
     pub p_data: *mut u8,
-    /// channel_stride_in_bytes (planar float) / data_size_in_bytes (compressed): a union in the SDK
+    /// In the SDK, this is a union: channel_stride_in_bytes (planar float) or data_size_in_bytes (compressed).
     pub channel_stride_in_bytes: i32,
     pub p_metadata: *const c_char,
     pub timestamp: i64,
 }
 
 impl Default for AudioFrameV3 {
+    /// Gives an empty frame: all numbers 0, all pointers null.
+    ///
+    /// Why: `capture` gives an empty frame to the SDK, which fills it.
     fn default() -> Self {
         AudioFrameV3 {
             sample_rate: 0,
@@ -78,22 +104,29 @@ impl Default for AudioFrameV3 {
     }
 }
 
-/// NDI_LIB_FOURCC('F','L','T','p'): planar 32-bit float, the only audio the SDK hands out uncompressed.
+/// NDI_LIB_FOURCC('F','L','T','p'): planar 32-bit float.
+///
+/// Why: this is the only uncompressed audio format that the SDK gives. The crate reads and sends only this format.
 pub const FOURCC_FLTP: u32 = (b'F' as u32) | (b'L' as u32) << 8 | (b'T' as u32) << 16 | (b'p' as u32) << 24;
-/// NDI's audio reference: float 1.0 is +4 dBu with 20 dB of headroom above it (the SDK's documented level), where
-/// the MXL pool is SMPTE RP 155, +4 dBu = -20 dBFS (0.1). An NDI sample × NDI_TO_MXL is the MXL sample; out, × 10.
+/// The gain from an NDI sample to an MXL sample: 0.1 (−20 dB). A sender multiplies by 10 (+20 dB).
+///
+/// Why: in NDI, float 1.0 is +4 dBu, with 20 dB of headroom above it (the SDK's documented level). The MXL pool
+/// uses SMPTE RP 155: +4 dBu = −20 dBFS (0.1). This gain keeps the same level in dBu on both sides.
 pub const NDI_TO_MXL: f32 = 0.1;
-/// NDIlib_recv_bandwidth_audio_only
+/// NDIlib_recv_bandwidth_audio_only. Why: the receivers ask for audio only, so that no video uses the network.
 pub const BANDWIDTH_AUDIO_ONLY: i32 = 10;
-/// NDIlib_recv_color_format_fastest
+/// NDIlib_recv_color_format_fastest. Why: the SDK needs a colour format, but the receivers ask for no video.
 pub const COLOR_FASTEST: i32 = 100;
-/// NDIlib_send_timecode_synthesize
+/// NDIlib_send_timecode_synthesize. Why: the SDK makes the timecode of each sent frame.
 pub const TIMECODE_SYNTHESIZE: i64 = i64::MAX;
-/// NDIlib_frame_type_e
+/// NDIlib_frame_type_audio. Why: `capture` reads a frame only when the SDK gives this type.
 pub const FRAME_AUDIO: i32 = 2;
+/// NDIlib_frame_type_error. Why: this type tells `capture` that the connection is lost.
 pub const FRAME_ERROR: i32 = 4;
 
-/// The calls, resolved once.
+/// The loaded runtime: its path and the SDK calls that this crate uses, found once.
+///
+/// Why: the Tap loads the runtime at run time, so each call is a function pointer from the library.
 pub struct Ndi {
     pub path: String,
     _lib: libloading::Library,
@@ -113,10 +146,13 @@ pub struct Ndi {
     send_get_no_connections: unsafe extern "C" fn(Inst, u32) -> i32,
 }
 
-// The SDK's calls are thread safe (one instance used by one thread at a time here, as the SDK asks).
+// The SDK's calls are thread safe. Here, one thread at a time uses each instance, as the SDK asks.
 unsafe impl Send for Ndi {}
 unsafe impl Sync for Ndi {}
 
+/// Gives the library paths to try, in order (see the file comment).
+///
+/// Why: the runtime is in a different place on each OS and for each installer.
 fn candidates() -> Vec<String> {
     let mut v = Vec::new();
     if let Ok(p) = std::env::var("WBS_NDI_LIB") {
@@ -143,7 +179,7 @@ fn candidates() -> Vec<String> {
     {
         v.extend(["libndi.so.6", "libndi.so.5", "libndi.so", "/usr/local/lib/libndi.so.6", "/usr/local/lib/libndi.so"].map(String::from));
         if let Some(h) = std::env::var_os("HOME") {
-            // the Linux SDK's installer unpacks "NDI SDK for Linux" where it is run
+            // The Linux SDK's installer unpacks "NDI SDK for Linux" in the folder where it runs.
             let h = h.to_string_lossy();
             v.push(format!("{h}/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6"));
         }
@@ -152,6 +188,9 @@ fn candidates() -> Vec<String> {
 }
 
 impl Ndi {
+    /// Loads the first library that opens from `candidates`.
+    ///
+    /// Why: `lib` calls this once. The error tells the user how to install the runtime.
     fn open() -> Result<Ndi, String> {
         let mut tried = Vec::new();
         for p in candidates() {
@@ -163,6 +202,9 @@ impl Ndi {
         Err("NDI runtime not installed (install the NDI Tools / runtime, or set WBS_NDI_LIB)".into())
     }
 
+    /// Finds each SDK call in the library and initializes the SDK.
+    ///
+    /// Why: a missing call or a refused initialize gives an error with the path, not a crash later.
     fn bind(lib: libloading::Library, path: String) -> Result<Ndi, String> {
         macro_rules! sym {
             ($name:literal) => {
@@ -193,13 +235,18 @@ impl Ndi {
         Ok(n)
     }
 
+    /// Gives the version text of the runtime ("" when the SDK gives none).
+    ///
+    /// Why: GET /api/ndi shows it as `.runtime.version`, so that the user can see that the runtime loaded.
     pub fn version(&self) -> String {
         let p = unsafe { (self.version)() };
         if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() }
     }
 }
 
-/// The runtime, loaded the first time anything asks (Err: why not).
+/// Gives the runtime. The first call loads it. Err gives the reason when it does not load.
+///
+/// Why: all wrappers need the runtime. It loads once, and the error stays for the face to show.
 pub fn lib() -> Result<&'static Ndi, &'static str> {
     static L: OnceLock<Result<Ndi, String>> = OnceLock::new();
     match L.get_or_init(Ndi::open) {
@@ -208,18 +255,25 @@ pub fn lib() -> Result<&'static Ndi, &'static str> {
     }
 }
 
-/// A finder of every NDI source on the network (and this machine's own).
+/// A finder of each NDI source on the network, and of this machine's own sources.
+///
+/// Why: the face's SOURCE list shows the sources that the finder hears.
 pub struct Finder(Inst);
 unsafe impl Send for Finder {}
 
 impl Finder {
+    /// Makes a finder (None: no runtime, or the SDK refused).
+    ///
+    /// Why: lib.rs makes one finder for the whole rack.
     pub fn new() -> Option<Finder> {
         let n = lib().ok()?;
         let c = FindCreate { show_local_sources: true, p_groups: std::ptr::null(), p_extra_ips: std::ptr::null() };
         let i = unsafe { (n.find_create_v2)(&c) };
         (!i.is_null()).then_some(Finder(i))
     }
-    /// (name, url) of each source heard now.
+    /// Gives (name, url) of each source that the finder hears now.
+    ///
+    /// Why: lib.rs puts this list into the rack's state each 1 s.
     pub fn sources(&self) -> Vec<(String, String)> {
         let Ok(n) = lib() else { return Vec::new() };
         let mut count = 0u32;
@@ -238,6 +292,7 @@ impl Finder {
 }
 
 impl Drop for Finder {
+    /// Destroys the SDK's finder. Why: each SDK instance must be destroyed once.
     fn drop(&mut self) {
         if let Ok(n) = lib() {
             unsafe { (n.find_destroy)(self.0) }
@@ -245,21 +300,30 @@ impl Drop for Finder {
     }
 }
 
-/// An audio-only receiver of one source.
+/// A receiver of one NDI source, audio only.
+///
+/// Why: each NDI RX thread (rx.rs) owns one receiver.
 pub struct Receiver(Inst);
 unsafe impl Send for Receiver {}
 
-/// The receiver's connection failed.
+/// The error when the receiver's connection fails.
+///
+/// Why: rx.rs drops the receiver and connects again after 1 s.
 #[derive(Debug)]
 pub struct Lost;
 
-/// One captured audio frame: planar channels.
+/// One captured audio frame: the rate in Hz and the planar channels at MXL level.
+///
+/// Why: rx.rs writes these channels into the MXL flow as they are.
 pub struct Audio {
     pub rate: u32,
     pub chans: Vec<Vec<f64>>,
 }
 
 impl Receiver {
+    /// Makes a receiver of the source `source`, seen on the network as `name` (None: no runtime, or the SDK refused).
+    ///
+    /// Why: it asks for audio only, so that no video uses the network.
     pub fn new(source: &str, name: &str) -> Option<Receiver> {
         let n = lib().ok()?;
         let src = CString::new(source).ok()?;
@@ -275,7 +339,9 @@ impl Receiver {
         (!i.is_null()).then_some(Receiver(i))
     }
 
-    /// Wait up to `timeout_ms` for audio. Ok(None): nothing (or not audio) in that time; Err: the connection failed.
+    /// Waits up to `timeout_ms` for audio. Ok(None): no audio frame came in that time. Err: the connection failed.
+    ///
+    /// Why: rx.rs calls this in its loop. The time limit lets the loop write silence and see its stop flag.
     pub fn capture(&self, timeout_ms: u32) -> Result<Option<Audio>, Lost> {
         let Ok(n) = lib() else { return Err(Lost) };
         let mut f = AudioFrameV3::default();
@@ -291,12 +357,16 @@ impl Receiver {
         }
     }
 
+    /// Gives the number of connections of the receiver.
+    ///
+    /// Why: GET /api/ndi gives it as `.rx[n].connections`.
     pub fn connections(&self) -> i32 {
         lib().map(|n| unsafe { (n.recv_get_no_connections)(self.0) }).unwrap_or(0)
     }
 }
 
 impl Drop for Receiver {
+    /// Destroys the SDK's receiver. Why: each SDK instance must be destroyed once.
     fn drop(&mut self) {
         if let Ok(n) = lib() {
             unsafe { (n.recv_destroy)(self.0) }
@@ -304,10 +374,12 @@ impl Drop for Receiver {
     }
 }
 
-/// The frame's planar float channels (None: not planar float, or empty).
+/// Gives the frame's planar float channels at MXL level (None: the frame is not planar float, or it is empty).
+///
+/// Why: the SDK gives one block with a stride. The MXL flow takes one vector for each channel.
 ///
 /// # Safety
-/// `f` is a frame the SDK filled: p_data holds no_channels rows of channel_stride_in_bytes.
+/// `f` is a frame that the SDK filled: p_data holds no_channels rows of channel_stride_in_bytes.
 unsafe fn planar(f: &AudioFrameV3) -> Option<Audio> {
     if f.fourcc != FOURCC_FLTP || f.p_data.is_null() || f.no_channels <= 0 || f.no_samples <= 0 {
         return None;
@@ -323,20 +395,27 @@ unsafe fn planar(f: &AudioFrameV3) -> Option<Audio> {
 }
 
 /// An audio sender, seen on the network as "<THIS MACHINE> (<name>)".
+///
+/// Why: each NDI TX thread (tx.rs) owns one sender.
 pub struct Sender(Inst);
 unsafe impl Send for Sender {}
 
 impl Sender {
+    /// Makes a sender named `name` (None: no runtime, or the SDK refused).
+    ///
+    /// Why: tx.rs makes one sender for each transmitter that is on.
     pub fn new(name: &str) -> Option<Sender> {
         let n = lib().ok()?;
         let me = CString::new(name).ok()?;
-        // the MXL ring paces the audio already: the SDK does not clock it again
+        // The MXL ring sets the pace of the audio. The SDK must not clock it again.
         let c = SendCreate { p_ndi_name: me.as_ptr(), p_groups: std::ptr::null(), clock_video: false, clock_audio: false };
         let i = unsafe { (n.send_create)(&c) };
         (!i.is_null()).then_some(Sender(i))
     }
 
-    /// Send planar channels at `rate`.
+    /// Sends planar channels (MXL level) at `rate` Hz. The SDK gets the channels at NDI level.
+    ///
+    /// Why: tx.rs calls this for each block that it reads from the MXL flow.
     pub fn send(&self, rate: u32, chans: &[Vec<f32>]) {
         let Ok(n) = lib() else { return };
         let ns = chans.iter().map(Vec::len).min().unwrap_or(0);
@@ -361,12 +440,16 @@ impl Sender {
         unsafe { (n.send_send_audio_v3)(self.0, &f) };
     }
 
+    /// Gives the number of NDI receivers that take this sender.
+    ///
+    /// Why: the face shows it under TAKEN BY.
     pub fn connections(&self) -> i32 {
         lib().map(|n| unsafe { (n.send_get_no_connections)(self.0, 0) }).unwrap_or(0)
     }
 }
 
 impl Drop for Sender {
+    /// Destroys the SDK's sender. Why: each SDK instance must be destroyed once.
     fn drop(&mut self) {
         if let Ok(n) = lib() {
             unsafe { (n.send_destroy)(self.0) }
@@ -378,9 +461,10 @@ impl Drop for Sender {
 mod tests {
     use super::*;
 
+    /// Checks that each structure has the SDK's 64-bit size and offsets.
     #[test]
     fn layouts_are_the_sdks() {
-        // 64-bit SDK sizes (Processing.NDI.structs.h): the audio frame is 4+4+4+(4)+8+4+(4)+8+4+(4)+8+8 = 64
+        // 64-bit SDK sizes (Processing.NDI.structs.h): the audio frame is 4+4+4+(4)+8+4+(4)+8+4+(4)+8+8 = 64.
         assert_eq!(std::mem::size_of::<AudioFrameV3>(), 64);
         assert_eq!(std::mem::offset_of!(AudioFrameV3, timecode), 16);
         assert_eq!(std::mem::offset_of!(AudioFrameV3, p_data), 32);
@@ -394,9 +478,10 @@ mod tests {
         assert_eq!(FOURCC_FLTP, 0x7054_4C46);
     }
 
+    /// Checks that `planar` reads each channel row with the stride, and changes NDI level to MXL level.
     #[test]
     fn planar_reads_each_channel_row() {
-        let mut data: Vec<f32> = vec![0.1, 0.2, 0.3, 0.0, -0.1, -0.2, -0.3, 0.0]; // stride 4 samples, 3 used
+        let mut data: Vec<f32> = vec![0.1, 0.2, 0.3, 0.0, -0.1, -0.2, -0.3, 0.0]; // The stride is 4 samples; 3 are used.
         let f = AudioFrameV3 {
             sample_rate: 48000,
             no_channels: 2,
@@ -409,7 +494,7 @@ mod tests {
         let a = unsafe { planar(&f) }.unwrap();
         assert_eq!(a.rate, 48000);
         assert_eq!(a.chans.len(), 2);
-        // +4 dBu in NDI (1.0) is -20 dBFS in the pool (0.1)
+        // +4 dBu in NDI (1.0) is −20 dBFS in the pool (0.1).
         assert!((a.chans[1][2] + 0.03).abs() < 1e-6);
         assert!((a.chans[0][0] - 0.01).abs() < 1e-6);
     }
