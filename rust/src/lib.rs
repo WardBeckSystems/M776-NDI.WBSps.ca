@@ -222,6 +222,9 @@ pub fn would_start(d: &Map<String, Value>) -> bool {
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     if let Some(t) = d.get("tx").and_then(Value::as_object) {
         let k = slot(t)?;
+        if let Some(f) = t.get("src").and_then(Value::as_str).and_then(|s| feeds_back(k, s)) {
+            return Err(format!("NDI TX {} cannot send {f}: an NDI RX takes this transmitter back into it (it would feed back)", k + 1));
+        }
         let mut restart = false;
         {
             let mut g = lock(st());
@@ -269,6 +272,24 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     }
     store::save();
     Ok(status())
+}
+
+/// Gives the receiver flow (wbs-ndi-rx<m>) through which flow `src` would feed transmitter `k` (0 … 3) back to
+/// itself, or None. That is a receiver on the path of `src` whose NDI source is transmitter `k` of this Tap.
+///
+/// Why: COMS.WBSps.ca#2. A receiver that takes our own transmitter makes a loop when the transmitter sends a flow
+/// that the receiver feeds. The path walk (wbs_plugin::path) finds the receivers on the path of `src`. Call it
+/// without the state lock: the walk reads the status of each application.
+fn feeds_back(k: usize, src: &str) -> Option<String> {
+    let st = status();
+    let host = wbs_sdp::host_name();
+    let names = plugin::tx_names(&st);
+    wbs_plugin::path::upstream(src).into_iter().find(|f| {
+        let Some(m) = f.strip_prefix("wbs-ndi-rx").and_then(|m| m.parse::<usize>().ok()).and_then(|m| m.checked_sub(1)) else {
+            return false;
+        };
+        plugin::own_tx(st["rx"][m]["source"].as_str().unwrap_or(""), &host, &names) == Some(k)
+    })
 }
 
 /// Starts one finder thread. Each 1 s, it puts the NDI sources that it hears into the rack's state.
@@ -320,6 +341,23 @@ mod tests {
         let ids: Vec<&str> = d.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids, ["ntx-1", "ntx-2", "ntx-3", "ntx-4", "nrx-1", "nrx-2", "nrx-3", "nrx-4"]);
         assert_eq!(d[4].writes, ["wbs-ndi-rx1"]);
+    }
+
+    /// Checks the loop guard (COMS.WBSps.ca#2): NDI RX 2 takes our own NDI TX 3, a fake application makes
+    /// "ndi-test-out" from wbs-ndi-rx2. TX 3 cannot send ndi-test-out; TX 1 can, and TX 3 can send another flow.
+    #[test]
+    fn a_transmitter_cannot_send_its_own_receiver() {
+        wbs_plugin::path::provide(plugin::hop);
+        wbs_plugin::path::provide(|f| (f == "ndi-test-out").then(|| wbs_plugin::path::Hop::new().flow("wbs-ndi-rx2")));
+        {
+            let mut g = lock(st());
+            let name = g.tx[2].name.clone();
+            g.rx[1].source = format!("{} ({name})", wbs_sdp::host_name().to_ascii_uppercase());
+        }
+        assert_eq!(feeds_back(2, "ndi-test-out").as_deref(), Some("wbs-ndi-rx2"));
+        assert_eq!(feeds_back(0, "ndi-test-out"), None);
+        assert_eq!(feeds_back(2, "ndi-test-other"), None);
+        lock(st()).rx[1].source.clear();
     }
 
     /// Checks that a POST must name a slot from 1 to 4, and that `would_start` finds a transmitter that turns on.

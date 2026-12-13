@@ -19,7 +19,7 @@ NDI SEND (a transmitter):
 | Control | What it does |
 |---|---|
 | NAME | Yellow screen: the name on the network (max. 32 characters). Click it to type a name. An empty name gives `WBS NDI <n>`. |
-| INPUT | The MXL flow that it sends. Green while it sends. Click it to see the list of flows. The list has no `wbs-ndi-rx<n>` flows, because they make a loop. A pick turns SEND on. |
+| INPUT | The MXL flow that it sends. Green while it sends. Click it to see the list of flows. The list has no `wbs-ndi-rx<n>` flows, because they make a loop. The Tap also refuses a flow that an NDI RX taking this same transmitter feeds (COMS#2). A pick turns SEND on. |
 | SEND | Turns the NDI source on and off. The lamp is green while it sends and red on an error. |
 | TAKEN BY | The number of NDI receivers that take the source (`<n> RX`), or `OFF`. |
 | Meter | One micro POD-22 bar for each channel (max. 8), in pairs. |

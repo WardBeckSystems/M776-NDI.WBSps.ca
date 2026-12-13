@@ -56,19 +56,49 @@ pub fn plug() {
     });
 }
 
-/// Gives the signal path of a receiver's flow (wbs_plugin::path): the NDI source that it takes.
+/// Gives the signal path of a receiver's flow (wbs_plugin::path): the NDI source that it takes. When the source is
+/// one of this Tap's own transmitters, the hop also has that transmitter's input flow.
 ///
-/// Why: the router shows where each flow comes from. For wbs-ndi-rx<n>, that is the NDI source.
-fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+/// Why: the router shows where each flow comes from. For wbs-ndi-rx<n>, that is the NDI source. The input flow of
+/// our own transmitter lets the loop guards (COMS.WBSps.ca#2) follow a loop out on NDI TX and back on NDI RX.
+pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
     let n: usize = flow.strip_prefix("wbs-ndi-rx")?.parse().ok()?;
     let st = crate::status();
     let r = &st["rx"][n.checked_sub(1)?];
     let src = r["source"].as_str().unwrap_or("");
-    Some(Hop::new().origin(if src.is_empty() { "NDI: no source".to_string() } else { format!("NDI: {src}") }).step(format!(
+    let mut h = Hop::new().origin(if src.is_empty() { "NDI: no source".to_string() } else { format!("NDI: {src}") });
+    // The source is one of this Tap's own transmitters: the path goes on through that transmitter's input flow.
+    if let Some(k) = own_tx(src, &wbs_sdp::host_name(), &tx_names(&st)) {
+        h = h.flow(st["tx"][k]["src"].as_str().unwrap_or(""));
+    }
+    Some(h.step(format!(
         "NDI RX {n}{}",
         if r["enable"].as_bool().unwrap_or(false) { "" } else { " (RECEIVE off: silence)" }
     )))
+}
+
+/// Gives the index of this Tap's transmitter that NDI source `source` is, or None. NDI names a source
+/// "<MACHINE> (<name>)". The machine must be `host` (letters and digits only, case ignored: NDI writes it in
+/// capitals) and the name must be one of `tx_names`.
+///
+/// Why: an NDI RX that takes our own NDI TX gets that transmitter's flow back. The receiver's hop then names that
+/// flow, so that the loop guards (COMS.WBSps.ca#2) see the loop. A source on another machine stays an origin.
+pub(crate) fn own_tx(source: &str, host: &str, tx_names: &[&str]) -> Option<usize> {
+    let (machine, rest) = source.split_once(" (")?;
+    let name = rest.strip_suffix(')')?;
+    let key = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    if key(machine).is_empty() || key(machine) != key(host) {
+        return None;
+    }
+    tx_names.iter().position(|n| *n == name)
+}
+
+/// Gives the NDI names of the transmitters, in slot order, from a GET /api/ndi reply.
+///
+/// Why: `own_tx` finds our own transmitter among these names.
+pub(crate) fn tx_names(st: &serde_json::Value) -> Vec<&str> {
+    st["tx"].as_array().map(|v| v.iter().map(|t| t["name"].as_str().unwrap_or("")).collect()).unwrap_or_default()
 }
 
 /// Gives NDI's parameters (ndi/…) for the registry: 4 for each slot.
@@ -91,6 +121,17 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
 
 #[cfg(test)]
 mod tests {
+    /// Checks that only a source of this machine with a local transmitter's name is our own transmitter.
+    #[test]
+    fn own_transmitter_source() {
+        let names = ["WBS NDI 1", "STN 1 OUT"];
+        assert_eq!(super::own_tx("STUDIO-PC (STN 1 OUT)", "studio-pc", &names), Some(1));
+        assert_eq!(super::own_tx("STUDIO-PC (WBS NDI 1)", "studio-pc", &names), Some(0));
+        assert_eq!(super::own_tx("OTHER-PC (WBS NDI 1)", "studio-pc", &names), None, "another machine");
+        assert_eq!(super::own_tx("STUDIO-PC (WBS NDI 9)", "studio-pc", &names), None, "no such transmitter");
+        assert_eq!(super::own_tx("", "studio-pc", &names), None);
+    }
+
     /// Checks that each slot has four parameters.
     #[test]
     fn four_params_a_slot() {
