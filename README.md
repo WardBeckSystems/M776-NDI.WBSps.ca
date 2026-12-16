@@ -72,7 +72,7 @@ A good receiver shows 0 slips. A source whose clock is not locked to the Tap's c
 ## The NDI runtime
 
 This repo holds no file from the NDI SDK. The Tap loads the runtime when it starts (`rust/src/ndi.rs`). It uses only
-these calls: the finder, the audio receiver and the audio sender (SDK v5 / v6). Without the runtime, the rack shows
+these calls: the finder, the audio receiver and the audio sender (SDK v5 / v6). Without the runtime, the bucket shows
 **NO NDI**, and nothing else changes. While the runtime is not loaded, the Tap tries again each 30 s, and at each
 `GET /api/ndi`. A runtime installed while the Tap runs loads without a restart, and the SOURCE list then fills.
 
@@ -176,7 +176,7 @@ of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused
 
 | File | Job |
 |---|---|
-| `rust/src/lib.rs` | The rack's state, `GET`/`POST /api/ndi`, the devices list, the finder and the start |
+| `rust/src/lib.rs` | The bucket's state, `GET`/`POST /api/ndi`, the devices list, the finder and the start |
 | `rust/src/tx.rs` | The transmitter threads: an MXL flow out as an NDI source |
 | `rust/src/rx.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
 | `rust/src/store.rs` | The settings in `ndi.json` |
