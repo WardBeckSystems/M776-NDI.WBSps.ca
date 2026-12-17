@@ -1,5 +1,12 @@
 # M776 NDI: NDI® audio in and out of the MXL pool
 
+<!-- made:top -->
+| Module | What it does | Live module | Archive document | Core code |
+|---|---|---|---|---|
+| **M776 NDI Transmitter** | ONE MXL FLOW OUT AS NDI AUDIO | [#ndi](https://xtm.wbsps.ca/#ndi) | new module | [wbs-ndi](https://github.com/WardBeckSystems/NDI.WBSps.ca/tree/main/rust/src) |
+| **M776 NDI Receiver** | ONE NDI AUDIO SOURCE INTO MXL | [#ndi](https://xtm.wbsps.ca/#ndi) | new module | [wbs-ndi](https://github.com/WardBeckSystems/NDI.WBSps.ca/tree/main/rust/src) |
+<!-- /made:top -->
+
 The M776 is a set of eight Ward-Beck modules that send and receive audio over NDI. The modules use the NDI SDK's
 runtime.
 
@@ -11,6 +18,46 @@ runtime.
 |---|---|
 | **M776 NDI OUT 1 … 4** | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
 | **M776 NDI IN 1 … 4** | Joins one NDI source (audio only: it asks for no video). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
+
+## Front
+
+<!-- made:front -->
+<img src="docs/front.png" alt="The front of the M776 NDI Transmitter" height="420">
+<img src="docs/front-m776-ndi-in.png" alt="The front of the M776 NDI Receiver" height="420">
+<!-- /made:front -->
+
+## In its bucket
+
+<!-- made:bucket -->
+<img src="docs/bucket.png" alt="The whole bucket: NDI in the XTM" width="100%">
+<!-- /made:bucket -->
+
+## Its board
+
+<!-- made:board -->
+Hold the model number M776 for 0.6 s: the board opens.
+
+<img src="docs/pcb.png" alt="The board: IN, GUIDE, CIRCUIT, SETTINGS, OUT" width="100%">
+<!-- /made:board -->
+
+## How to use
+
+<!-- made:use -->
+Open the XTM at [#ndi](https://xtm.wbsps.ca/#ndi). The [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap) must run on the same computer.
+
+**M776 NDI Transmitter**
+
+1. PUSH NAME to type its network name.
+2. PICK the flow at INPUT. SEND lights.
+3. WATCH the lamp. Green means it sends.
+4. WATCH TAKEN BY count the NDI receivers.
+
+**M776 NDI Receiver**
+
+1. PICK the NDI source at SOURCE. RECEIVE lights.
+2. WATCH the lamp. Green means audio comes.
+3. WATCH OUT turn green. Its flow has sound.
+<!-- /made:use -->
 
 ## Controls
 
@@ -35,6 +82,245 @@ NDI IN (a receiver):
 
 Without the NDI runtime, each module shows the yellow **NO NDI** alarm, and SEND and RECEIVE do not operate.
 Without the Tap, each module shows **NO TAP**.
+
+## Ins and outs
+
+<!-- made:io -->
+| Module |  | Flow | Channels | Rate |
+|---|---|---|---|---|
+| M776 | in | the audio that you pick on the face | – | – |
+| M776 | out | `wbs-ndi-rx1`, `wbs-ndi-rx2`, `wbs-ndi-rx3`, `wbs-ndi-rx4` | 2 | 48000 Hz |
+
+Control by a protocol: each line of [Parameters](#parameters) has the same path in NMOS IS-12, NMOS IS-07 (a tally), Ember+ and SMPTE ST 2138. By RPC, `ndi/tx1/enable` is `GetNdiTx1Enable` and `SetNdiTx1Enable`.
+<!-- /made:io -->
+
+## API
+
+<!-- made:api -->
+The Tap answers on `http://localhost:8467`. The answers below are from a Tap with no settings, cut where "…" stands. Send a body with `curl -s localhost:8467/<route> -d '<body>'`.
+
+**`GET /api/ndi`**
+
+```json
+{
+  "runtime": {
+    "loaded": false,
+    "version": "",
+    "path": "",
+    "error": "NDI runtime not installed (install the NDI Tools / runtime,  …"
+  },
+  "sources": [],
+  "tx": [
+    { "n": 1, "enable": false, "name": "WBS NDI 1", "src": "", "src_label": "", "…": "7 more keys" },
+    "… 3 more"
+  ],
+  "rx": [
+    {
+      "n": 1,
+      "enable": false,
+      "source": "",
+      "flow": "wbs-ndi-rx1",
+      "label": "NDI RX 1",
+      "…": "11 more keys"
+    },
+    "… 3 more"
+  ],
+  "refused": null
+}
+```
+
+**`POST /api/ndi`**. The answer is the new state, as `GET` gives it.
+
+```jsonc
+{"tx":{"n":1,"enable":false}}
+{"rx":{"n":1,"enable":false}}
+```
+<!-- /made:api -->
+
+```
+GET  /api/ndi   {runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...], refused}
+POST /api/ndi   {"tx": {"n": 1, "enable": true, "src": "<MXL flow id>", "name": "WBS NDI 1"}}
+POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
+```
+
+`GET` fields:
+
+| Field | Contents |
+|---|---|
+| `runtime` | `loaded`, `version`, `path` of the library, `error` (the reason when it did not load) |
+| `sources` | Each NDI source that the finder hears: `name`, `url` |
+| `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error`, `tally` |
+| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error`, `tally`, `sender` (see [Identity](#identity)) |
+| `refused` | The reason when the install profile allows no transmitter, else `null` |
+
+`POST` fields (each POST changes one `tx` or one `rx`, or one of each; the reply is the `GET` reply):
+
+| Field | Values |
+|---|---|
+| `n` | 1 … 4 |
+| `tx.enable`, `rx.enable` | `true` or `false` |
+| `tx.src` | An MXL flow id, or `""` for no input |
+| `tx.name` | Text, max. 32 characters (`""` gives `WBS NDI <n>`) |
+| `rx.source` | An NDI source name, or `""` for no source |
+
+The Tap keeps the settings in `ndi.json` beside its log. The parameters `ndi/tx<n>/enable`, `ndi/tx<n>/src`,
+`ndi/rx<n>/enable` and `ndi/rx<n>/source` give the same settings to IS-07, IS-12, Ember+, the API card and LOGIC.
+
+## Parameters
+
+<!-- made:params -->
+| Path | Label | Kind | Range | Unit | Step |  |
+|---|---|---|---|---|---|---|
+| `ndi/tx<n>/enable`, n = 1 … 4 | NDI TX 1 · SEND | bool | true, false | – | – | get, set |
+| `ndi/tx<n>/src`, n = 1 … 4 | NDI TX 1 · INPUT | text | – | – | – | get, set |
+| `ndi/rx<n>/enable`, n = 1 … 4 | NDI RX 1 · RECEIVE | bool | true, false | – | – | get, set |
+| `ndi/rx<n>/source`, n = 1 … 4 | NDI RX 1 · SOURCE | text | – | – | – | get, set |
+
+All of them, with their values now: `GET /api/params`.
+<!-- /made:params -->
+
+## Hooks and handles
+
+<!-- made:hooks -->
+### DSP and engine
+
+Crate [`wbs-ndi`](https://github.com/WardBeckSystems/NDI.WBSps.ca/tree/main/rust/src)
+
+<details>
+<summary>45 public items</summary>
+
+| Public item | What it does |
+|---|---|
+| `type Inst = *mut c_void` (`ndi`) | An instance handle that the SDK gives (a finder, a receiver or a sender). |
+| `struct Source` (`ndi`) | NDIlib_source_t: the name and the address of one NDI source. |
+| `struct FindCreate` (`ndi`) | NDIlib_find_create_t: the settings of a finder. |
+| `struct RecvCreateV3` (`ndi`) | NDIlib_recv_create_v3_t: the settings of a receiver. |
+| `struct SendCreate` (`ndi`) | NDIlib_send_create_t: the settings of a sender. |
+| `struct AudioFrameV3` (`ndi`) | NDIlib_audio_frame_v3_t: one frame of audio. |
+| `struct MetadataFrame` (`ndi`) | NDIlib_metadata_frame_t: one XML text. |
+| `struct Tally` (`ndi`) | NDIlib_tally_t: the tally of a source: on program (red), on preview (green). |
+| `const FOURCC_FLTP: u32 = (b'F' as u32) \| (b'L' as u32) << 8 \| (b'T' as u32) <<  …` (`ndi`) | NDI_LIB_FOURCC('F','L','T','p'): planar 32-bit float. |
+| `const NDI_TO_MXL: f32 = 0.1` (`ndi`) | The gain from an NDI sample to an MXL sample: 0.1 (−20 dB). |
+| `const BANDWIDTH_AUDIO_ONLY: i32 = 10` (`ndi`) | NDIlib_recv_bandwidth_audio_only. |
+| `const COLOR_FASTEST: i32 = 100` (`ndi`) | NDIlib_recv_color_format_fastest. |
+| `const TIMECODE_SYNTHESIZE: i64 = i64::MAX` (`ndi`) | NDIlib_send_timecode_synthesize. |
+| `const FRAME_AUDIO: i32 = 2` (`ndi`) | NDIlib_frame_type_audio. |
+| `const FRAME_METADATA: i32 = 3` (`ndi`) | NDIlib_frame_type_metadata. |
+| `const FRAME_ERROR: i32 = 4` (`ndi`) | NDIlib_frame_type_error. |
+| `struct Ndi` (`ndi`) | The loaded runtime: its path and the SDK calls that this crate uses, found once. |
+| `fn version(&self) -> String` (`ndi`, `Ndi`) | Gives the version text of the runtime ("" when the SDK gives none). |
+| `fn lib() -> Result<&'static Ndi, String>` (`ndi`) | Gives the runtime. |
+| `fn load(force: bool) -> Result<&'static Ndi, String>` (`ndi`) | Gives the runtime, as `lib` does. |
+| `struct Finder(Inst)` (`ndi`) | A finder of each NDI source on the network, and of this machine's own sources. |
+| `fn new() -> Option<Finder>` (`ndi`, `Finder`) | Makes a finder (None: no runtime, or the SDK refused). |
+| `fn sources(&self) -> Vec<(String, String)>` (`ndi`, `Finder`) | Gives (name, url) of each source that the finder hears now. |
+| `struct Receiver(Inst)` (`ndi`) | A receiver of one NDI source, audio only. |
+| `struct Lost` (`ndi`) | The error when the receiver's connection fails. |
+| `struct Audio` (`ndi`) | One captured audio frame: the rate in Hz and the planar channels at MXL level. |
+| `enum Frame` (`ndi`) | One captured frame: audio, or the XML text of a metadata frame. |
+| `fn new(source: &str, name: &str) -> Option<Receiver>` (`ndi`, `Receiver`) | Makes a receiver of the source `source`, seen on the network as `name` (None: no runtime, or the SDK refused). |
+| `fn capture(&self, timeout_ms: u32) -> Result<Option<Frame>, Lost>` (`ndi`, `Receiver`) | Waits up to `timeout_ms` for audio or metadata. |
+| `fn connections(&self) -> i32` (`ndi`, `Receiver`) | Gives the number of connections of the receiver. |
+| `fn set_tally(&self, t: Tally) -> bool` (`ndi`, `Receiver`) | Sends the tally `t` upstream, to the source. |
+| `struct Sender(Inst)` (`ndi`) | An audio sender, seen on the network as "&lt;THIS MACHINE> (&lt;name>)". |
+| `fn new(name: &str) -> Option<Sender>` (`ndi`, `Sender`) | Makes a sender named `name` (None: no runtime, or the SDK refused). |
+| `fn send(&self, rate: u32, chans: &[Vec<f32>])` (`ndi`, `Sender`) | Sends planar channels (MXL level) at `rate` Hz. |
+| `fn add_connection_metadata(&self, xml: &str)` (`ndi`, `Sender`) | Adds one XML element to the metadata that the SDK sends to each receiver when it connects. |
+| `fn connections(&self) -> i32` (`ndi`, `Sender`) | Gives the number of NDI receivers that take this sender. |
+| `fn tally(&self) -> Tally` (`ndi`, `Sender`) | Gives the tally that the receivers of this sender send now (program, preview). |
+| `fn plug()` | Connects NDI to the host: the plugin, the signal path and the parameters. |
+| `const SLOTS: usize = 4` | The number of transmitters, and the number of receivers, in the bucket. |
+| `fn rx_flow_id(n: usize) -> String` | Gives the MXL flow id of receiver `n` (1 … 4): "wbs-ndi-rx&lt;n>". |
+| `fn status() -> Value` | Gives the whole bucket as JSON (the reply to GET /api/ndi). |
+| `fn devices() -> Vec<wbs_plugin::Device>` | Gives each transmitter and each receiver as a device (for GET /api/plugins). |
+| `fn would_start(d: &Map<String, Value>) -> bool` | Tells if this POST turns a transmitter on. |
+| `fn post(d: &Map<String, Value>) -> Result<Value, String>` | Applies one POST /api/ndi, saves the settings and gives the bucket (as `status`). |
+| `fn start()` | Starts the bucket as it was saved. |
+
+</details>
+
+### Face
+
+| Export | File | What it is |
+|---|---|---|
+| `class NdiView` | [web/index.ts](web/index.ts) | The view of the NDI bucket: it draws the modules, moves the meters and handles the clicks. |
+| `const fresh` | [web/ndi.ts](web/ndi.ts) | Gives an empty bucket: all off, default names, no levels. |
+| `const ndi` | [web/ndi.ts](web/ndi.ts) | The one NDI state of the XTM. |
+
+`data-*` handles (the code looks for them): `data-ndi-bars`, `data-ndi-name`, `data-ndi-receive`, `data-ndi-rx`, `data-ndi-send`, `data-ndi-source`, `data-ndi-src`, `data-ndi-tx`.
+
+`data-*` marks (the face writes them; the XTM's shell or CSS reads them): `data-meter-ch`, `data-title`.
+<!-- /made:hooks -->
+
+## Build with it
+
+<!-- made:build -->
+The crate `wbs-ndi` is a member of the workspace of the [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap), where this repo is `modules/NDI.WBSps.ca`. It builds there, not alone. Another crate of the workspace uses it with:
+
+```toml
+[dependencies]
+wbs-ndi = { path = "../../NDI.WBSps.ca/rust" }
+```
+
+The example [rust/examples/use_it.rs](rust/examples/use_it.rs):
+
+```rust
+//! An NDI audio source of the M776 on its own: a 1 kHz tone at −20 dBFS (+4 dBu) for 10 s, named "MY TONE".
+//! Run it in the Audio Tap: `cargo run -p wbs-ndi --example use_it`. It needs the NDI runtime.
+use wbs_ndi::ndi::{lib, Sender};
+
+fn main() -> Result<(), String> {
+    println!("{}", lib()?.version()); // the reason when the runtime is not installed
+    let tx = Sender::new("MY TONE").ok_or("NDI refused the sender")?;
+    let block: Vec<f32> = (0..480).map(|n| 0.1 * (std::f32::consts::TAU * n as f32 / 48.0).sin()).collect();
+    for _ in 0..1000 {
+        tx.send(48_000, &[block.clone(), block.clone()]); // one Vec for each channel, MXL level
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    println!("{} receivers took it", tx.connections());
+    Ok(())
+}
+```
+
+Build and test:
+
+```sh
+git clone --recurse-submodules https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap && cd Ward-Beck-Audio-Tap
+cargo test -p wbs-ndi
+cargo run -p wbs-ndi --example use_it
+
+# the face, in the XTM
+git clone --recurse-submodules https://github.com/WardBeckSystems/XTM.WBSps.ca && cd XTM.WBSps.ca
+npm install && npx vite
+```
+<!-- /made:build -->
+
+## Reuse it
+
+<!-- made:reuse -->
+- **As a Tap plugin**: `wbs-ndi` plugs into the Audio Tap. Put it in the dependencies of `host/`; the host finds its `plug()`. Leave it out, and the Tap runs without it.
+- **As a face**: the XTM mounts this repo as `NDI.WBSps.ca/`. The face imports the parts that it shares (the module shell, the dot screens) from the `src/` of the XTM, so it runs inside the XTM or a page with that folder. The XTM uses it so (`src/app.ts`):
+
+  ```ts
+  mountLazy(ndiStageEl, () => import('../NDI.WBSps.ca/web'), (m, el) => new m.NdiView(el).build());
+  ```
+- **Licence**: Apache 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Keep the notices. Ward-Beck Systems is a trademark; the licence does not cover the name.
+<!-- /made:reuse -->
+
+- `rust/src/ndi.rs` is the whole binding: `Finder`, `Receiver`, `Sender`, `Tally`. It loads the runtime at run time, so
+  a program that uses it builds without the SDK; `rust/examples/use_it.rs` sends a tone with it.
+- `Sender::send` takes MXL level and `Receiver::capture` gives MXL level (see [Level](#level)).
+- Another module uses the bucket through `/api/ndi`, as the COMS lines do ([NDI LINE](#ndi-line)), not through the crate.
+
+## Test
+
+<!-- made:test -->
+The tests and the procedure by hand: [TEST.md](TEST.md). From the XTM's folder:
+
+```sh
+node tools/module-test.mjs NDI.WBSps.ca
+```
+<!-- /made:test -->
 
 ## Level
 
@@ -94,37 +380,6 @@ control from the Tap needs the NDI Advanced SDK, which has a different licence. 
 On the development machine, the runtime is in `~/NDI SDK for Linux`. A test on 2026-12-12 sent a reference tone on
 NDI OUT 1 to NDI IN 1. The tone came back at the same level (unity gain).
 
-## API
-
-```
-GET  /api/ndi   {runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...], refused}
-POST /api/ndi   {"tx": {"n": 1, "enable": true, "src": "<MXL flow id>", "name": "WBS NDI 1"}}
-POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
-```
-
-`GET` fields:
-
-| Field | Contents |
-|---|---|
-| `runtime` | `loaded`, `version`, `path` of the library, `error` (the reason when it did not load) |
-| `sources` | Each NDI source that the finder hears: `name`, `url` |
-| `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error`, `tally` |
-| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error`, `tally`, `sender` (see [Identity](#identity)) |
-| `refused` | The reason when the install profile allows no transmitter, else `null` |
-
-`POST` fields (each POST changes one `tx` or one `rx`, or one of each; the reply is the `GET` reply):
-
-| Field | Values |
-|---|---|
-| `n` | 1 … 4 |
-| `tx.enable`, `rx.enable` | `true` or `false` |
-| `tx.src` | An MXL flow id, or `""` for no input |
-| `tx.name` | Text, max. 32 characters (`""` gives `WBS NDI <n>`) |
-| `rx.source` | An NDI source name, or `""` for no source |
-
-The Tap keeps the settings in `ndi.json` beside its log. The parameters `ndi/tx<n>/enable`, `ndi/tx<n>/src`,
-`ndi/rx<n>/enable` and `ndi/rx<n>/source` give the same settings to IS-07, IS-12, Ember+, the API card and LOGIC.
-
 ## Tally
 
 NDI carries a tally back from each receiver to its source: PROGRAM (red) and PREVIEW (green).
@@ -171,13 +426,6 @@ The NDI key on a COMS coms line (LINE 1 … 4, the M7887 of INTERCOM) puts that 
 `{"ndi_line": {"n": 1, "on": true, "source": "<NDI source>"}}`, which posts to `/api/ndi` through the host (no code
 of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused and NDI goes back as it was. See
 [COMS.WBSps.ca](https://github.com/WardBeckSystems/COMS.WBSps.ca#api).
-
-## Reuse it
-
-- `rust/src/ndi.rs` is the whole binding: `Finder`, `Receiver`, `Sender`, `Tally`. It loads the runtime at run time, so
-  a program that uses it builds without the SDK; `rust/examples/use_it.rs` sends a tone with it.
-- `Sender::send` takes MXL level and `Receiver::capture` gives MXL level (see [Level](#level)).
-- Another module uses the bucket through `/api/ndi`, as the COMS lines do ([NDI LINE](#ndi-line)), not through the crate.
 
 ## Files
 
