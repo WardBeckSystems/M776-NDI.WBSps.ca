@@ -91,7 +91,7 @@ Without the Tap, each module shows **NO TAP**.
 | M776 | in | the audio that you pick on the face | – | – |
 | M776 | out | `wbs-ndi-rx1`, `wbs-ndi-rx2`, `wbs-ndi-rx3`, `wbs-ndi-rx4` | 2 | 48000 Hz |
 
-Control by a protocol: each line of [Parameters](#parameters) has the same path in NMOS IS-12, NMOS IS-07 (a tally), Ember+ and SMPTE ST 2138. By RPC, `ndi/tx1/enable` is `GetNdiTx1Enable` and `SetNdiTx1Enable`.
+Control by a protocol: each line of [Parameters](#parameters) has the same path in NMOS IS-12, NMOS IS-07 (a tally), Ember+ and SMPTE ST 2138. By RPC, `ndi/tx1/enable` is `GetNdiTx1Enable` and `SetNdiTx1Enable`; by OSC, the address `/ndi/tx1/enable`.
 <!-- /made:io -->
 
 ## API
