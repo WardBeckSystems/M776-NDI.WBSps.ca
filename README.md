@@ -3,8 +3,8 @@
 <!-- made:top -->
 | Module | What it does | Live module | Archive document | Core code |
 |---|---|---|---|---|
-| **M776 NDI Transmitter** | ONE MXL FLOW OUT AS NDI AUDIO | [#ndi](https://xtm.wbsps.ca/#ndi) | new module | [wbs-ndi](https://github.com/WardBeckSystems/NDI.WBSps.ca/tree/main/rust/src) |
-| **M776 NDI Receiver** | ONE NDI AUDIO SOURCE INTO MXL | [#ndi](https://xtm.wbsps.ca/#ndi) | new module | [wbs-ndi](https://github.com/WardBeckSystems/NDI.WBSps.ca/tree/main/rust/src) |
+| **M776 NDI Transmitter** | ONE MXL FLOW OUT AS NDI AUDIO | [#ndi](https://xtm.wbsps.ca/#ndi) | new module | [wbs-ndi](https://github.com/WardBeckSystems/M776-NDI.WBSps.ca/tree/main/rust/src) |
+| **M776 NDI Receiver** | ONE NDI AUDIO SOURCE INTO MXL | [#ndi](https://xtm.wbsps.ca/#ndi) | new module | [wbs-ndi](https://github.com/WardBeckSystems/M776-NDI.WBSps.ca/tree/main/rust/src) |
 <!-- /made:top -->
 
 The M776 is a set of eight Ward-Beck modules that send and receive audio over NDI. The modules use the NDI SDK's
@@ -184,7 +184,7 @@ All of them, with their values now: `GET /api/params`.
 <!-- made:hooks -->
 ### DSP and engine
 
-Crate [`wbs-ndi`](https://github.com/WardBeckSystems/NDI.WBSps.ca/tree/main/rust/src)
+Crate [`wbs-ndi`](https://github.com/WardBeckSystems/M776-NDI.WBSps.ca/tree/main/rust/src)
 
 <details>
 <summary>45 public items</summary>
@@ -425,7 +425,7 @@ The NDI key on a COMS coms line (LINE 1 … 4, the M7887 of INTERCOM) puts that 
 `wbs-ndi-rx<n>`. Pushed again, NDI TX n goes off if it still sends the line. COMS does it with `POST /api/coms`
 `{"ndi_line": {"n": 1, "on": true, "source": "<NDI source>"}}`, which posts to `/api/ndi` through the host (no code
 of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused and NDI goes back as it was. See
-[COMS.WBSps.ca](https://github.com/WardBeckSystems/COMS.WBSps.ca#api).
+[COMS.WBSps.ca](https://github.com/WardBeckSystems/M451-COMS.WBSps.ca#api).
 
 ## Files
 

@@ -8,7 +8,7 @@
       "view": "ndi",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/NDI.WBSps.ca", "path": "rust/src", "crate": "wbs-ndi" },
+      "core": { "repo": "WardBeckSystems/M776-NDI.WBSps.ca", "path": "rust/src", "crate": "wbs-ndi" },
       "engine": { "plugin": "ndi", "device": "ntx-*" },
       "io": { "in": "audio", "out": "audio" },
       "guide": [
@@ -26,7 +26,7 @@
       "view": "ndi",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/NDI.WBSps.ca", "path": "rust/src", "crate": "wbs-ndi" },
+      "core": { "repo": "WardBeckSystems/M776-NDI.WBSps.ca", "path": "rust/src", "crate": "wbs-ndi" },
       "engine": { "plugin": "ndi", "device": "nrx-*" },
       "io": { "in": "audio", "out": "audio" },
       "guide": [
