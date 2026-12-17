@@ -1,0 +1,39 @@
+{
+  "modules": [
+    {
+      "model": "M776",
+      "name": "NDI Transmitter",
+      "foot": "NDI OUT",
+      "does": "ONE MXL FLOW OUT AS NDI AUDIO",
+      "view": "ndi",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/NDI.WBSps.ca", "path": "rust/src", "crate": "wbs-ndi" },
+      "engine": { "plugin": "ndi", "device": "ntx-*" },
+      "io": { "in": "audio", "out": "audio" },
+      "guide": [
+        "PUSH NAME to type its network name.",
+        "PICK the flow at INPUT. SEND lights.",
+        "WATCH the lamp. Green means it sends.",
+        "WATCH TAKEN BY count the NDI receivers."
+      ]
+    },
+    {
+      "model": "M776",
+      "name": "NDI Receiver",
+      "foot": "NDI IN",
+      "does": "ONE NDI AUDIO SOURCE INTO MXL",
+      "view": "ndi",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/NDI.WBSps.ca", "path": "rust/src", "crate": "wbs-ndi" },
+      "engine": { "plugin": "ndi", "device": "nrx-*" },
+      "io": { "in": "audio", "out": "audio" },
+      "guide": [
+        "PICK the NDI source at SOURCE. RECEIVE lights.",
+        "WATCH the lamp. Green means audio comes.",
+        "WATCH OUT turn green. Its flow has sound."
+      ]
+    }
+  ]
+}

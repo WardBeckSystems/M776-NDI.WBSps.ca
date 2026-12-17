@@ -1,6 +1,6 @@
 /*! Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). */
 /**
- * The face of the NDI rack (MOIP → NDI): four transmitters and four receivers, one module each.
+ * The face of the M776 NDI bucket (MOIP → NDI): four transmitters and four receivers, one module each.
  *
  * Why: the user asked for NDI in the MOIP (user, 2026-12-12: "in the MOIP i would like to use the NDI SDK to
  * transmit and recieve NDI"). This file draws the modules and sends the user's clicks. ndi.ts holds the state.
@@ -58,7 +58,7 @@ function txHtml(t: NdiTx): string {
   const inName = !on ? 'NO TAP' : t.src ? t.src_label || t.src : 'NO INPUT';
   const lampTitle = !t.enable ? 'not sending' : t.sending ? `sending ${t.channels} ch at ${t.rate / 1000} kHz to ${t.connections} receiver${t.connections === 1 ? '' : 's'}` : t.error || 'waiting for its input';
   return `<section class="wbs-mod ir-mod ndi-mod ndi-tx" data-ndi-tx="${t.n}" aria-label="NDI transmitter ${t.n}">
-    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span></span></div>
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M776</span></div>
     <div class="wbs-mod-grp${idle}" data-title="NAME">
       <span class="ndi-screen" data-ndi-name role="button" tabindex="0" title="${esc(`${t.name}: its name on the network, click to type`)}">${two(t.name, 'yellow')}</span>
     </div>
@@ -99,7 +99,7 @@ function rxHtml(r: NdiRx): string {
   const srcName = !on ? 'NO TAP' : r.source || 'NO SOURCE';
   const lampTitle = !r.enable ? 'not receiving' : r.receiving ? `${r.channels} ch at ${r.rate / 1000} kHz from ${r.source}` : r.error || `nothing from ${r.source}`;
   return `<section class="wbs-mod ir-mod ndi-mod ndi-rx" data-ndi-rx="${r.n}" aria-label="NDI receiver ${r.n}">
-    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span></span></div>
+    <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M776</span></div>
     <div class="wbs-mod-grp${idle}" data-title="SOURCE">
       <span class="ndi-screen" data-ndi-source role="button" tabindex="0" title="${esc(`${srcName}: click to pick an NDI source`)}">${two(srcName, r.receiving ? 'green' : 'red')}</span>
     </div>

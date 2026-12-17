@@ -1,6 +1,6 @@
-# NDI: NDI® audio in and out of the MXL pool
+# M776 NDI: NDI® audio in and out of the MXL pool
 
-NDI.WBSps.ca holds eight Ward-Beck modules that send and receive audio over NDI. The modules use the NDI SDK's
+The M776 is a set of eight Ward-Beck modules that send and receive audio over NDI. The modules use the NDI SDK's
 runtime.
 
 - The XTM shows them under **MOIP → NDI**.
@@ -9,8 +9,8 @@ runtime.
 
 | Module | What it does |
 |---|---|
-| **NDI SEND 1 … 4** | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
-| **NDI RECEIVE 1 … 4** | Joins one NDI source (audio only: it asks for no video). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
+| **M776 NDI SEND 1 … 4** (foot: NDI OUT) | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
+| **M776 NDI RECEIVE 1 … 4** (foot: NDI IN) | Joins one NDI source (audio only: it asks for no video). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
 
 ## Controls
 
@@ -172,6 +172,13 @@ The NDI key on a COMS coms line (LINE 1 … 4, the M7887 of INTERCOM) puts that 
 of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused and NDI goes back as it was. See
 [COMS.WBSps.ca](https://github.com/WardBeckSystems/COMS.WBSps.ca#api).
 
+## Reuse it
+
+- `rust/src/ndi.rs` is the whole binding: `Finder`, `Receiver`, `Sender`, `Tally`. It loads the runtime at run time, so
+  a program that uses it builds without the SDK; `rust/examples/use_it.rs` sends a tone with it.
+- `Sender::send` takes MXL level and `Receiver::capture` gives MXL level (see [Level](#level)).
+- Another module uses the bucket through `/api/ndi`, as the COMS lines do ([NDI LINE](#ndi-line)), not through the crate.
+
 ## Files
 
 | File | Job |
@@ -185,10 +192,12 @@ of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused
 | `rust/src/tally.rs` | The tallies: `tx[n].tally`, the IS-07 tallies, `program/<flow>`, and the tally that each receiver sends up |
 | `rust/src/retry.rs` | The runtime's load: a success stays, a failure tries again after 30 s |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the signal path and the parameters |
+| `rust/examples/use_it.rs` | An NDI tone source on its own, in some ten lines |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
 | `web/index.ts` | The face: the NDI SEND and NDI RECEIVE modules and their clicks |
 | `web/ndi.ts` | The face's state: the poll of `GET /api/ndi` and the `POST`s |
 | `web/ndi.css` | The face's styles |
+| `module.json` | The cards: the number, the guide and the core code of each face |
 | `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
 
 The face imports the micro POD-22 meter through the XTM shell (`src/meters/pod22.ts`), not from POD22.WBSps.ca.

@@ -1,6 +1,6 @@
 {
   "views": [
-    {"view": "ndi", "minModules": 8, "selectors": {".ndi-tx": 4, ".ndi-rx": 4}}
+    {"view": "ndi", "minModules": 8, "models": ["M776"], "selectors": {".ndi-tx": 4, ".ndi-rx": 4}}
   ],
   "rust": {"crates": ["wbs-ndi"]},
   "api": [
