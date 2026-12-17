@@ -24,26 +24,26 @@ You need the NDI runtime (see [README.md](README.md#the-ndi-runtime)).
 
 1. Open MOIP → NDI. Make sure that no module shows the **NO NDI** alarm. `GET /api/ndi` → `.runtime.version`
    shows the runtime's version.
-2. On NDI SEND 1, click INPUT and pick a tone flow. Make sure that SEND comes on, the lamp is green and the bars move.
-3. On NDI RECEIVE 1, click SOURCE. Make sure that `<THIS MACHINE> (WBS NDI 1)` is in the list. Pick it.
-4. Make sure that RECEIVE comes on, the lamp is green, and the bars show the same level as NDI SEND 1 (unity gain).
-   NDI SEND 1 shows `1 RX`.
+2. On NDI OUT 1, click INPUT and pick a tone flow. Make sure that SEND comes on, the lamp is green and the bars move.
+3. On NDI IN 1, click SOURCE. Make sure that `<THIS MACHINE> (WBS NDI 1)` is in the list. Pick it.
+4. Make sure that RECEIVE comes on, the lamp is green, and the bars show the same level as NDI OUT 1 (unity gain).
+   NDI OUT 1 shows `1 RX`.
 5. Open ROUTING. Make sure that `NDI RX 1` (`wbs-ndi-rx1`) is a source. Patch it to a monitor and listen to the tone.
 6. On another machine, open NDI Studio Monitor or another NDI receiver. Make sure that it gets
    `<THIS MACHINE> (WBS NDI 1)`. A −20 dBFS tone reads +4 dBu.
 7. Runtime installed later: start the Tap with `WBS_NDI_LIB=/nonexistent` and the runtime renamed or removed.
    `GET /api/ndi` gives `.runtime.loaded` false. Put the runtime back. The next `GET /api/ndi` gives
    `.runtime.loaded` true, and within 35 s `.sources` fills. No restart.
-8. Tally to a transmitter: NDI SEND 1 sends `wbs-coms-mic1`. In NDI Studio Monitor on another machine, show
+8. Tally to a transmitter: NDI OUT 1 sends `wbs-coms-mic1`. In NDI Studio Monitor on another machine, show
    `<THIS MACHINE> (WBS NDI 1)` and put it on program. `GET /api/ndi` → `.tx[0].tally.program` is true, the
    NMOS-IS-07 test tool sees the event on `ndi/tx1/program`, and the M755 beside turret 1 (INTERCOM) lights red.
-9. Tally from a receiver: NDI RECEIVE 1 takes an outside NDI source (Studio Monitor shows its tally). Route
+9. Tally from a receiver: NDI IN 1 takes an outside NDI source (Studio Monitor shows its tally). Route
    `wbs-ndi-rx1` to a ROUTER output. Within 2 s `.rx[0].tally.program` is true and the source shows PROGRAM.
-10. Receive buffer: with NDI RECEIVE 1 on the tone of step 3, open MXL Explorer on `wbs-ndi-rx1`. Make sure that the
+10. Receive buffer: with NDI IN 1 on the tone of step 3, open MXL Explorer on `wbs-ndi-rx1`. Make sure that the
    tone has no clicks, and that `GET /api/ndi` → `.rx[0].slips` stays 0 for 5 min (`.rx[0].buffer_ms` 40 … 140).
 11. Identity: in NDI Studio Monitor on another machine, show `<THIS MACHINE> (WBS NDI 1)`. Make sure that its menu
-   gives the web control link, and that the link opens MOIP → NDI of this Tap. On this Tap, NDI RECEIVE 1 on
+   gives the web control link, and that the link opens MOIP → NDI of this Tap. On this Tap, NDI IN 1 on
    `<THIS MACHINE> (WBS NDI 1)`: `GET /api/ndi` → `.rx[0].sender` is `{device_id: <the IS-12 id of ndi>, tx: 1}`.
 
-Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI SEND 1 came back
-on NDI RECEIVE 1 at the same level.
+Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI OUT 1 came back
+on NDI IN 1 at the same level.

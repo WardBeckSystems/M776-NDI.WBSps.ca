@@ -6,12 +6,12 @@
  * transmit and recieve NDI"). This file draws the modules and sends the user's clicks. ndi.ts holds the state.
  * NDI® is a registered trademark of Vizrt NDI AB.
  *
- * NDI SEND (a transmitter):
+ * NDI OUT (a transmitter):
  * - NAME: yellow. The name of the transmitter on the network ("<THIS MACHINE> (<NAME>)"). Click it to type a name.
  * - INPUT: the MXL flow that it sends (green while it sends). Click it to see the list of flows.
  * - SEND: on = an NDI audio source. The lamp is green while it sends. The screen below shows how many receivers take it.
  *
- * NDI RECEIVE (a receiver):
+ * NDI IN (a receiver):
  * - SOURCE: the NDI source that it takes. Click it to see each source that the finder hears.
  * - RECEIVE: on = it joins the source (audio only). The lamp is green while audio comes.
  * - OUT: its MXL flow, wbs-ndi-rx<n>, for the router and the receivers. The flow is always there (silence until
@@ -48,7 +48,7 @@ const bars = (id: string, ch: number): string => {
 };
 
 /**
- * Gives the HTML of one NDI SEND module.
+ * Gives the HTML of one NDI OUT module.
  *
  * Why: the face draws the rack again from the state at each change. Without a Tap, the module is idle (NO TAP).
  */
@@ -89,7 +89,7 @@ function slipHtml(r: NdiRx): string {
 }
 
 /**
- * Gives the HTML of one NDI RECEIVE module.
+ * Gives the HTML of one NDI IN module.
  *
  * Why: the face draws the rack again from the state at each change. Without a Tap, the module is idle (NO TAP).
  */
@@ -174,7 +174,7 @@ export class NdiView {
     if (txEl) {
       const n = +txEl.dataset.ndiTx!, x = ndi.a.tx[n - 1]!;
       if (t.closest('[data-ndi-send]')) { ndi.set({ tx: { n, enable: !x.enable } }); return; }
-      if (t.closest('[data-ndi-name]')) { openDotKeyboard({ title: `NDI SEND ${n} NAME`, value: x.name, max: 32, done: (v) => ndi.set({ tx: { n, name: v } }) }); return; }
+      if (t.closest('[data-ndi-name]')) { openDotKeyboard({ title: `NDI OUT ${n} NAME`, value: x.name, max: 32, done: (v) => ndi.set({ tx: { n, name: v } }) }); return; }
       const src = t.closest<HTMLElement>('[data-ndi-src]');
       if (src) {
         e.preventDefault();
@@ -183,7 +183,7 @@ export class NdiView {
         const choices: DotChoice[] = [{ value: '', label: 'NO INPUT' }, ...racks.flows
           .filter((f) => !f.id.startsWith('wbs-ndi-rx'))
           .map((f) => ({ value: f.id, label: `${f.label || f.id}${f.channels ? ` (${f.channels})` : ''}`, title: `${f.id} · ${f.rate / 1000} kHz` }))];
-        openDotMenu(src, choices, x.src, (v) => ndi.set({ tx: { n, src: v, enable: v ? true : x.enable } }), undefined, `NDI SEND ${n} input`);
+        openDotMenu(src, choices, x.src, (v) => ndi.set({ tx: { n, src: v, enable: v ? true : x.enable } }), undefined, `NDI OUT ${n} input`);
       }
       return;
     }
@@ -195,7 +195,7 @@ export class NdiView {
       if (dotMenuOpenFrom(src)) { closeDotMenu(); return; }
       const choices: DotChoice[] = [{ value: '', label: 'NO SOURCE' }, ...ndi.a.sources.map((s) => ({ value: s.name, label: s.name, title: s.url }))];
       if (x.source && !ndi.a.sources.some((s) => s.name === x.source)) choices.push({ value: x.source, label: `${x.source} (NOT HEARD)` });
-      openDotMenu(src, choices, x.source, (v) => ndi.set({ rx: { n, source: v, enable: !!v } }), undefined, `NDI RECEIVE ${n} source`);
+      openDotMenu(src, choices, x.source, (v) => ndi.set({ rx: { n, source: v, enable: !!v } }), undefined, `NDI IN ${n} source`);
     }
   }
 
@@ -210,14 +210,14 @@ export class NdiView {
     const txEl = h.closest<HTMLElement>('[data-ndi-tx]'), rxEl = h.closest<HTMLElement>('[data-ndi-rx]');
     if (txEl) {
       const n = +txEl.dataset.ndiTx!, x = ndi.a.tx[n - 1]!, i = n - 1;
-      const module = `NDI SEND ${n}`, does = 'An MXL flow out as an NDI audio source';
+      const module = `NDI OUT ${n}`, does = 'An MXL flow out as an NDI audio source';
       if (h.dataset?.ndiSend !== undefined) return { module, does, control: 'SEND', value: String(x.enable), range: 'true | false', method: 'POST', path: '/api/ndi', body: { tx: { n, enable: !x.enable } }, read: `/api/ndi → .tx[${i}].enable` };
       if (h.dataset?.ndiSrc !== undefined) return { module, does, control: 'INPUT', value: x.src || 'nothing', range: 'an MXL flow id; "" nothing', method: 'POST', path: '/api/ndi', body: { tx: { n, src: x.src || '<flow id>' } }, read: `/api/ndi → .tx[${i}].src` };
       if (h.dataset?.ndiName !== undefined) return { module, does, control: 'NAME', value: x.name, range: 'up to 32 characters', method: 'POST', path: '/api/ndi', body: { tx: { n, name: x.name } }, read: `/api/ndi → .tx[${i}].name` };
     }
     if (rxEl) {
       const n = +rxEl.dataset.ndiRx!, x = ndi.a.rx[n - 1]!, i = n - 1;
-      const module = `NDI RECEIVE ${n}`, does = `An NDI source into the MXL pool as ${x.flow}`;
+      const module = `NDI IN ${n}`, does = `An NDI source into the MXL pool as ${x.flow}`;
       if (h.dataset?.ndiReceive !== undefined) return { module, does, control: 'RECEIVE', value: String(x.enable), range: 'true | false', method: 'POST', path: '/api/ndi', body: { rx: { n, enable: !x.enable } }, read: `/api/ndi → .rx[${i}].enable` };
       if (h.dataset?.ndiSource !== undefined) return { module, does, control: 'SOURCE', value: x.source || 'nothing', range: 'an NDI source name (.sources)', method: 'POST', path: '/api/ndi', body: { rx: { n, source: x.source || '<NDI source>' } }, read: `/api/ndi → .rx[${i}].source` };
     }

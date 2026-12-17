@@ -13,12 +13,12 @@ import { tapBase } from '../../src/core/tap-base';
 /** The Tap's address. Why: the Tap serves /api/ndi on this machine. */
 const DAEMON = tapBase();
 
-/** One transmitter, as GET /api/ndi gives it in `.tx`. Why: the face draws an NDI SEND module from it. */
+/** One transmitter, as GET /api/ndi gives it in `.tx`. Why: the face draws an NDI OUT module from it. */
 export interface NdiTx {
   n: number; enable: boolean; name: string; src: string; src_label: string; channels: number; rate: number;
   connections: number; dbfs: number[]; sending: boolean; error: string;
 }
-/** One receiver, as GET /api/ndi gives it in `.rx`. Why: the face draws an NDI RECEIVE module from it. */
+/** One receiver, as GET /api/ndi gives it in `.rx`. Why: the face draws an NDI IN module from it. */
 export interface NdiRx {
   n: number; enable: boolean; source: string; flow: string; label: string; channels: number; rate: number;
   connections: number; age_s: number; receiving: boolean; dbfs: number[]; error: string;

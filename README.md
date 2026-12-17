@@ -9,12 +9,12 @@ runtime.
 
 | Module | What it does |
 |---|---|
-| **M776 NDI SEND 1 … 4** (foot: NDI OUT) | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
-| **M776 NDI RECEIVE 1 … 4** (foot: NDI IN) | Joins one NDI source (audio only: it asks for no video). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
+| **M776 NDI OUT 1 … 4** | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
+| **M776 NDI IN 1 … 4** | Joins one NDI source (audio only: it asks for no video). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
 
 ## Controls
 
-NDI SEND (a transmitter):
+NDI OUT (a transmitter):
 
 | Control | What it does |
 |---|---|
@@ -24,7 +24,7 @@ NDI SEND (a transmitter):
 | TAKEN BY | The number of NDI receivers that take the source (`<n> RX`), or `OFF`. |
 | Meter | One micro POD-22 bar for each channel (max. 8), in pairs. |
 
-NDI RECEIVE (a receiver):
+NDI IN (a receiver):
 
 | Control | What it does |
 |---|---|
@@ -92,7 +92,7 @@ The Tap has no setting for an NDI Discovery Server. The finder uses the runtime'
 control from the Tap needs the NDI Advanced SDK, which has a different licence. It is not planned.
 
 On the development machine, the runtime is in `~/NDI SDK for Linux`. A test on 2026-12-12 sent a reference tone on
-NDI SEND 1 to NDI RECEIVE 1. The tone came back at the same level (unity gain).
+NDI OUT 1 to NDI IN 1. The tone came back at the same level (unity gain).
 
 ## API
 
@@ -194,7 +194,7 @@ of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the signal path and the parameters |
 | `rust/examples/use_it.rs` | An NDI tone source on its own, in some ten lines |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
-| `web/index.ts` | The face: the NDI SEND and NDI RECEIVE modules and their clicks |
+| `web/index.ts` | The face: the NDI OUT and NDI IN modules and their clicks |
 | `web/ndi.ts` | The face's state: the poll of `GET /api/ndi` and the `POST`s |
 | `web/ndi.css` | The face's styles |
 | `module.json` | The cards: the number, the guide and the core code of each face |
