@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The plugin that connects the NDI rack to the Tap host: /api/ndi, the parameters and the signal path of the
+//! The plugin that connects the NDI (Network Device Interface) rack to the Tap host: /api/ndi, the parameters and the signal path of the
 //! receivers' flows.
 //!
 //! Why a separate file: the host contract (wbs_plugin) is one job, apart from the rack (lib.rs). The host calls
@@ -33,18 +33,18 @@ impl Plugin for NdiPlugin {
     /// Why: an install without transmit rights must not send audio onto the network.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/ndi").then(|| {
-            let d = loads_obj(body)?;
-            if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::would_start(&d)) {
+            let request = loads_obj(body)?;
+            if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::would_start(&request)) {
                 return Ok(refused(&why));
             }
-            crate::post(&d).map(|v| json_reply(&v))
+            crate::post(&request).map(|rack| json_reply(&rack))
         })
     }
 }
 
-/// Connects NDI to the host: the plugin, the signal path and the parameters. After 3 s, it starts the rack.
+/// Connects NDI to the host: the plugin, the signal path and the parameters. After 3 seconds, it starts the rack.
 ///
-/// Why: the host calls this once at start. The rack needs the MXL engine, which is not ready at once.
+/// Why: the host calls this once at start. The rack needs the MXL (Media eXchange Layer) engine, which is not ready at once.
 pub fn plug() {
     wbs_plugin::register(&NdiPlugin);
     wbs_plugin::path::provide(hop);
@@ -61,79 +61,82 @@ pub fn plug() {
 /// one of this Tap's own transmitters, the hop also has that transmitter's input flow.
 ///
 /// Why: the router shows where each flow comes from. For wbs-ndi-rx<n>, that is the NDI source. The input flow of
-/// our own transmitter lets the loop guards (COMS.WBSps.ca#2) follow a loop out on NDI TX and back on NDI RX.
+/// our own transmitter lets the loop guards (COMS.WBSps.ca#2) follow a loop out on an NDI transmitter and back on an
+/// NDI receiver.
 pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
-    let n: usize = flow.strip_prefix("wbs-ndi-rx")?.parse().ok()?;
-    let st = crate::status();
-    // a receiver that is not there (wbs-ndi-rx9) has no path: Value indexing gives Null, not None
-    let r = st["rx"].get(n.checked_sub(1)?)?;
-    let src = r["source"].as_str().unwrap_or("");
-    let mut h = Hop::new().origin(if src.is_empty() { "NDI: no source".to_string() } else { format!("NDI: {src}") });
+    let number: usize = flow.strip_prefix("wbs-ndi-rx")?.parse().ok()?;
+    let rack = crate::status();
+    // A receiver that is not there (wbs-ndi-rx9) has no path: Value indexing gives Null, not None.
+    let receiver = rack["rx"].get(number.checked_sub(1)?)?;
+    let source = receiver["source"].as_str().unwrap_or("");
+    let mut hop = Hop::new().origin(if source.is_empty() { "NDI: no source".to_string() } else { format!("NDI: {source}") });
     // The source is one of this Tap's own transmitters: the path goes on through that transmitter's input flow.
-    if let Some(k) = rx_own_tx(&st, n - 1) {
-        h = h.flow(st["tx"][k]["src"].as_str().unwrap_or(""));
+    if let Some(transmitter_index) = receiver_own_transmitter(&rack, number - 1) {
+        hop = hop.flow(rack["tx"][transmitter_index]["src"].as_str().unwrap_or(""));
     }
-    Some(h.step(format!(
-        "NDI RX {n}{}",
-        if r["enable"].as_bool().unwrap_or(false) { "" } else { " (RECEIVE off: silence)" }
+    Some(hop.step(format!(
+        "NDI RX {number}{}",
+        if receiver["enable"].as_bool().unwrap_or(false) { "" } else { " (RECEIVE off: silence)" }
     )))
 }
 
-/// Gives the index of this Tap's transmitter that receiver `m` (0 … 3) takes, or None, from a GET /api/ndi reply.
-/// The source's identity decides (rx[m].sender, NDI.WBSps.ca#5): our own IS-04 device id gives its slot, another id
-/// gives None. Before the identity comes, or from a Tap without it, the source's name decides (`own_tx`).
+/// Gives the index of this Tap's transmitter that receiver `receiver_index` (0 … 3) takes, or None, from a GET /api/ndi
+/// reply. The source's identity decides (`rx[receiver_index].sender`, NDI.WBSps.ca#5): our own IS-04 device id gives its
+/// slot, another id gives None. Before the identity comes, or from a Tap without it, the source's name decides
+/// (`own_transmitter`).
 ///
 /// Why: the loop guards (COMS.WBSps.ca#2) must find our own transmitter by its id, not by a name that two machines
 /// or a renamed transmitter can share.
-pub(crate) fn rx_own_tx(st: &serde_json::Value, m: usize) -> Option<usize> {
-    let r = &st["rx"][m];
-    if let Some(id) = r["sender"]["device_id"].as_str() {
-        let tx = r["sender"]["tx"].as_u64()? as usize;
-        return (id == crate::meta::device_id()).then(|| tx.checked_sub(1)).flatten().filter(|k| *k < crate::SLOTS);
+pub(crate) fn receiver_own_transmitter(rack: &serde_json::Value, receiver_index: usize) -> Option<usize> {
+    let receiver = &rack["rx"][receiver_index];
+    if let Some(id) = receiver["sender"]["device_id"].as_str() {
+        let transmitter = receiver["sender"]["tx"].as_u64()? as usize;
+        return (id == crate::meta::device_id()).then(|| transmitter.checked_sub(1)).flatten().filter(|index| *index < crate::SLOTS);
     }
-    own_tx(r["source"].as_str().unwrap_or(""), &wbs_sdp::host_name(), &tx_names(st))
+    own_transmitter(receiver["source"].as_str().unwrap_or(""), &wbs_sdp::host_name(), &transmitter_names(rack))
 }
 
 /// Gives the index of this Tap's transmitter that NDI source `source` is, or None. NDI names a source
 /// "<MACHINE> (<name>)". The machine must be `host` (letters and digits only, case ignored: NDI writes it in
-/// capitals) and the name must be one of `tx_names`.
+/// capitals) and the name must be one of `transmitter_names`.
 ///
-/// Why: an NDI RX that takes our own NDI TX gets that transmitter's flow back. The receiver's hop then names that
-/// flow, so that the loop guards (COMS.WBSps.ca#2) see the loop. A source on another machine stays an origin.
-pub(crate) fn own_tx(source: &str, host: &str, tx_names: &[&str]) -> Option<usize> {
+/// Why: an NDI receiver that takes our own NDI transmitter gets that transmitter's flow back. The receiver's hop then
+/// names that flow, so that the loop guards (COMS.WBSps.ca#2) see the loop. A source on another machine stays an origin.
+pub(crate) fn own_transmitter(source: &str, host: &str, transmitter_names: &[&str]) -> Option<usize> {
     let (machine, rest) = source.split_once(" (")?;
     let name = rest.strip_suffix(')')?;
-    let key = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let key = |text: &str| text.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
     if key(machine).is_empty() || key(machine) != key(host) {
         return None;
     }
-    tx_names.iter().position(|n| *n == name)
+    transmitter_names.iter().position(|transmitter_name| *transmitter_name == name)
 }
 
 /// Gives the NDI names of the transmitters, in slot order, from a GET /api/ndi reply.
 ///
-/// Why: `own_tx` finds our own transmitter among these names.
-pub(crate) fn tx_names(st: &serde_json::Value) -> Vec<&str> {
-    st["tx"].as_array().map(|v| v.iter().map(|t| t["name"].as_str().unwrap_or("")).collect()).unwrap_or_default()
+/// Why: `own_transmitter` finds our own transmitter among these names.
+pub(crate) fn transmitter_names(rack: &serde_json::Value) -> Vec<&str> {
+    rack["tx"].as_array().map(|transmitters| transmitters.iter().map(|transmitter| transmitter["name"].as_str().unwrap_or("")).collect()).unwrap_or_default()
 }
 
 /// Gives NDI's parameters (ndi/…) for the registry: 4 for each slot.
 ///
-/// Why: IS-07, IS-12, the API card and LOGIC read and write the rack through these parameters.
+/// Why: IS-07, IS-12, the API (Application Programming Interface) card and LOGIC read and write the rack through these
+/// parameters.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
-    const M: &str = "ndi";
-    const A: &str = "/api/ndi";
-    let mut v = Vec::new();
-    for n in 1..=crate::SLOTS {
-        let i = n - 1;
-        v.push(Param::boolean(M, format!("ndi/tx{n}/enable"), format!("NDI TX {n} · SEND")).read(A, format!("/tx/{i}/enable")).write(A, format!(r#"{{"tx": {{"n": {n}, "enable": $v}}}}"#)).on_air());
-        v.push(Param::text(M, format!("ndi/tx{n}/src"), format!("NDI TX {n} · INPUT")).read(A, format!("/tx/{i}/src")).write(A, format!(r#"{{"tx": {{"n": {n}, "src": $v}}}}"#)).on_air());
-        v.push(Param::boolean(M, format!("ndi/rx{n}/enable"), format!("NDI RX {n} · RECEIVE")).read(A, format!("/rx/{i}/enable")).write(A, format!(r#"{{"rx": {{"n": {n}, "enable": $v}}}}"#)));
-        v.push(Param::text(M, format!("ndi/rx{n}/source"), format!("NDI RX {n} · SOURCE")).read(A, format!("/rx/{i}/source")).write(A, format!(r#"{{"rx": {{"n": {n}, "source": $v}}}}"#)));
+    const MODULE: &str = "ndi";
+    const ENDPOINT: &str = "/api/ndi";
+    let mut parameters = Vec::new();
+    for number in 1..=crate::SLOTS {
+        let index = number - 1;
+        parameters.push(Param::boolean(MODULE, format!("ndi/tx{number}/enable"), format!("NDI TX {number} · SEND")).read(ENDPOINT, format!("/tx/{index}/enable")).write(ENDPOINT, format!(r#"{{"tx": {{"n": {number}, "enable": $v}}}}"#)).on_air());
+        parameters.push(Param::text(MODULE, format!("ndi/tx{number}/src"), format!("NDI TX {number} · INPUT")).read(ENDPOINT, format!("/tx/{index}/src")).write(ENDPOINT, format!(r#"{{"tx": {{"n": {number}, "src": $v}}}}"#)).on_air());
+        parameters.push(Param::boolean(MODULE, format!("ndi/rx{number}/enable"), format!("NDI RX {number} · RECEIVE")).read(ENDPOINT, format!("/rx/{index}/enable")).write(ENDPOINT, format!(r#"{{"rx": {{"n": {number}, "enable": $v}}}}"#)));
+        parameters.push(Param::text(MODULE, format!("ndi/rx{number}/source"), format!("NDI RX {number} · SOURCE")).read(ENDPOINT, format!("/rx/{index}/source")).write(ENDPOINT, format!(r#"{{"rx": {{"n": {number}, "source": $v}}}}"#)));
     }
-    v
+    parameters
 }
 
 #[cfg(test)]
@@ -142,11 +145,11 @@ mod tests {
     #[test]
     fn own_transmitter_source() {
         let names = ["WBS NDI 1", "STN 1 OUT"];
-        assert_eq!(super::own_tx("STUDIO-PC (STN 1 OUT)", "studio-pc", &names), Some(1));
-        assert_eq!(super::own_tx("STUDIO-PC (WBS NDI 1)", "studio-pc", &names), Some(0));
-        assert_eq!(super::own_tx("OTHER-PC (WBS NDI 1)", "studio-pc", &names), None, "another machine");
-        assert_eq!(super::own_tx("STUDIO-PC (WBS NDI 9)", "studio-pc", &names), None, "no such transmitter");
-        assert_eq!(super::own_tx("", "studio-pc", &names), None);
+        assert_eq!(super::own_transmitter("STUDIO-PC (STN 1 OUT)", "studio-pc", &names), Some(1));
+        assert_eq!(super::own_transmitter("STUDIO-PC (WBS NDI 1)", "studio-pc", &names), Some(0));
+        assert_eq!(super::own_transmitter("OTHER-PC (WBS NDI 1)", "studio-pc", &names), None, "another machine");
+        assert_eq!(super::own_transmitter("STUDIO-PC (WBS NDI 9)", "studio-pc", &names), None, "no such transmitter");
+        assert_eq!(super::own_transmitter("", "studio-pc", &names), None);
     }
 
     /// Checks that the source's identity decides before its name: our own device id gives its slot even under
@@ -155,30 +158,31 @@ mod tests {
     fn own_transmitter_by_identity() {
         use serde_json::json;
         let host = wbs_sdp::host_name().to_ascii_uppercase();
-        let me = crate::meta::device_id();
-        let st = |source: &str, sender: serde_json::Value| json!({"tx": [{"name": "WBS NDI 1"}, {"name": "STN 2"}], "rx": [{"source": source, "sender": sender}]});
-        assert_eq!(super::rx_own_tx(&st("ELSEWHERE (RENAMED)", json!({"device_id": me, "tx": 2})), 0), Some(1));
-        assert_eq!(super::rx_own_tx(&st(&format!("{host} (STN 2)"), json!({"device_id": "other", "tx": 2})), 0), None);
-        assert_eq!(super::rx_own_tx(&st(&format!("{host} (STN 2)"), json!(null)), 0), Some(1));
-        assert_eq!(super::rx_own_tx(&st("x", json!({"device_id": me, "tx": 9})), 0), None);
+        let own_id = crate::meta::device_id();
+        let rack = |source: &str, sender: serde_json::Value| json!({"tx": [{"name": "WBS NDI 1"}, {"name": "STN 2"}], "rx": [{"source": source, "sender": sender}]});
+        assert_eq!(super::receiver_own_transmitter(&rack("ELSEWHERE (RENAMED)", json!({"device_id": own_id, "tx": 2})), 0), Some(1));
+        assert_eq!(super::receiver_own_transmitter(&rack(&format!("{host} (STN 2)"), json!({"device_id": "other", "tx": 2})), 0), None);
+        assert_eq!(super::receiver_own_transmitter(&rack(&format!("{host} (STN 2)"), json!(null)), 0), Some(1));
+        assert_eq!(super::receiver_own_transmitter(&rack("x", json!({"device_id": own_id, "tx": 9})), 0), None);
     }
 
-    /// The path of a receiver follows its source (the SDP contract, host/tests/sdp_paths.rs): an NDI source added
-    /// shows as the origin, our own transmitter as the source adds that transmitter's input flow, and the source
-    /// taken leaves "NDI: no source". Why: the SDP and NMOS print this path. Slot 4 only: other tests use slots 2-3.
+    /// The path of a receiver follows its source (the SDP (Session Description Protocol) contract,
+    /// host/tests/sdp_paths.rs): an NDI source added shows as the origin, our own transmitter as the source adds that
+    /// transmitter's input flow, and the source taken leaves "NDI: no source". Why: the SDP and NMOS (Networked Media
+    /// Open Specifications) print this path. Slot 4 only: other tests use slots 2-3.
     #[test]
     fn the_path_follows_its_source() {
         use wbs_plugin::path::Input;
-        // a receiver that is not there has no path
+        // A receiver that is not there has no path.
         assert!(super::hop("wbs-ndi-rx9").is_none());
         assert!(super::hop("wbs-ndi-rx0").is_none());
         use wbs_rackio::lock;
         let set = |source: &str, enable: bool| {
-            let mut g = lock(crate::st());
-            g.rx[3].source = source.to_string();
-            g.rx[3].enable = enable;
-            g.rx[3].sender = None;
-            g.tx[3].src = "wbs-test-ndi-mic".into();
+            let mut rack = lock(crate::state());
+            rack.receivers[3].source = source.to_string();
+            rack.receivers[3].enable = enable;
+            rack.receivers[3].sender = None;
+            rack.transmitters[3].flow = "wbs-test-ndi-mic".into();
         };
         set("", false);
         let empty = super::hop("wbs-ndi-rx4").expect("NDI makes wbs-ndi-rx4");
@@ -191,7 +195,7 @@ mod tests {
         assert_eq!(fed.steps[0], "NDI RX 4");
         assert_ne!(fed, empty, "the hop must change when a source is added");
 
-        let own = format!("{} ({})", wbs_sdp::host_name().to_ascii_uppercase(), lock(crate::st()).tx[3].name);
+        let own = format!("{} ({})", wbs_sdp::host_name().to_ascii_uppercase(), lock(crate::state()).transmitters[3].name);
         set(&own, true);
         let back = super::hop("wbs-ndi-rx4").unwrap();
         assert_eq!(back.inputs, vec![Input::Origin(format!("NDI: {own}")), Input::Flow("wbs-test-ndi-mic".into())]);
@@ -202,12 +206,12 @@ mod tests {
         assert_ne!(taken, fed);
         assert!(super::hop("wbs-other").is_none());
         set("", false);
-        lock(crate::st()).tx[3].src.clear();
+        lock(crate::state()).transmitters[3].flow.clear();
     }
 
     /// Checks that each slot has four parameters.
     #[test]
-    fn four_params_a_slot() {
+    fn four_parameters_a_slot() {
         assert_eq!(super::params().len(), 4 * crate::SLOTS);
     }
 }
@@ -228,7 +232,7 @@ mod shape_tests {
     #[test]
     fn it_declares_itself() {
         wbs_plugin::shape::declare(&super::APP);
-        let a = wbs_plugin::shape::app_of(&crate::rx_flow_id(3)).expect("an NDI receiver's flow");
-        assert_eq!((a.name, a.domain), ("NDI", wbs_plugin::shape::Domain::Moip));
+        let application = wbs_plugin::shape::app_of(&crate::receiver_flow_id(3)).expect("an NDI receiver's flow");
+        assert_eq!((application.name, application.domain), ("NDI", wbs_plugin::shape::Domain::Moip));
     }
 }

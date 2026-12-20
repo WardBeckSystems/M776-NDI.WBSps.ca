@@ -432,8 +432,8 @@ of this repository in COMS). A loop (NDI RX n takes our own NDI TX n) is refused
 | File | Job |
 |---|---|
 | `rust/src/lib.rs` | The bucket's state, `GET`/`POST /api/ndi`, the devices list, the finder and the start |
-| `rust/src/tx.rs` | The transmitter threads: an MXL flow out as an NDI source |
-| `rust/src/rx.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
+| `rust/src/transmitters.rs` | The transmitter threads: an MXL flow out as an NDI source |
+| `rust/src/receivers.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
 | `rust/src/store.rs` | The settings in `ndi.json` |
 | `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test), the tally and the metadata calls |
 | `rust/src/meta.rs` | Each sender's identity metadata (IS-04 device id, web control link) and its parse |
