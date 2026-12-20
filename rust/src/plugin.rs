@@ -161,6 +161,45 @@ mod tests {
         assert_eq!(super::rx_own_tx(&st("x", json!({"device_id": me, "tx": 9})), 0), None);
     }
 
+    /// The path of a receiver follows its source (the SDP contract, host/tests/sdp_paths.rs): an NDI source added
+    /// shows as the origin, our own transmitter as the source adds that transmitter's input flow, and the source
+    /// taken leaves "NDI: no source". Why: the SDP and NMOS print this path. Slot 4 only: other tests use slots 2-3.
+    #[test]
+    fn the_path_follows_its_source() {
+        use wbs_plugin::path::Input;
+        use wbs_rackio::lock;
+        let set = |source: &str, enable: bool| {
+            let mut g = lock(crate::st());
+            g.rx[3].source = source.to_string();
+            g.rx[3].enable = enable;
+            g.rx[3].sender = None;
+            g.tx[3].src = "wbs-test-ndi-mic".into();
+        };
+        set("", false);
+        let empty = super::hop("wbs-ndi-rx4").expect("NDI makes wbs-ndi-rx4");
+        assert_eq!(empty.inputs, vec![Input::Origin("NDI: no source".into())]);
+        assert!(empty.steps[0].contains("RECEIVE off"));
+
+        set("ELSEWHERE-PC (STUDIO A)", true);
+        let fed = super::hop("wbs-ndi-rx4").unwrap();
+        assert_eq!(fed.inputs, vec![Input::Origin("NDI: ELSEWHERE-PC (STUDIO A)".into())]);
+        assert_eq!(fed.steps[0], "NDI RX 4");
+        assert_ne!(fed, empty, "the hop must change when a source is added");
+
+        let own = format!("{} ({})", wbs_sdp::host_name().to_ascii_uppercase(), lock(crate::st()).tx[3].name);
+        set(&own, true);
+        let back = super::hop("wbs-ndi-rx4").unwrap();
+        assert_eq!(back.inputs, vec![Input::Origin(format!("NDI: {own}")), Input::Flow("wbs-test-ndi-mic".into())]);
+
+        set("", true);
+        let taken = super::hop("wbs-ndi-rx4").unwrap();
+        assert_eq!(taken.inputs, vec![Input::Origin("NDI: no source".into())], "the source taken");
+        assert_ne!(taken, fed);
+        assert!(super::hop("wbs-other").is_none());
+        set("", false);
+        lock(crate::st()).tx[3].src.clear();
+    }
+
     /// Checks that each slot has four parameters.
     #[test]
     fn four_params_a_slot() {
