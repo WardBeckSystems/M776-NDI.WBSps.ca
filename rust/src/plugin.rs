@@ -48,6 +48,7 @@ impl Plugin for NdiPlugin {
 pub fn plug() {
     wbs_plugin::register(&NdiPlugin);
     wbs_plugin::path::provide(hop);
+    wbs_plugin::shape::declare(&APP);
     wbs_plugin::params::declare(params());
     // The receivers make their flows, so the rack waits until the MXL engine runs.
     wbs_plugin::spawn_named("ndi-start", || {
@@ -208,5 +209,26 @@ mod tests {
     #[test]
     fn four_params_a_slot() {
         assert_eq!(super::params().len(), 4 * crate::SLOTS);
+    }
+}
+
+/// The M776, as it declares itself (plugin/src/shape.rs): the flows of its NDI receivers (`wbs-ndi-rx<n>`).
+///
+/// Why: each application that makes MXL flows declares its name, model and domain (the SDP contract).
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "NDI",
+    model: "M776",
+    domain: wbs_plugin::shape::Domain::Moip,
+    flows: &["wbs-ndi-"],
+};
+
+#[cfg(test)]
+mod shape_tests {
+    /// Its flows are known by its application.
+    #[test]
+    fn it_declares_itself() {
+        wbs_plugin::shape::declare(&super::APP);
+        let a = wbs_plugin::shape::app_of(&crate::rx_flow_id(3)).expect("an NDI receiver's flow");
+        assert_eq!((a.name, a.domain), ("NDI", wbs_plugin::shape::Domain::Moip));
     }
 }
