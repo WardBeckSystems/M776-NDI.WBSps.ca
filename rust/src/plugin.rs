@@ -65,7 +65,8 @@ pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
     let n: usize = flow.strip_prefix("wbs-ndi-rx")?.parse().ok()?;
     let st = crate::status();
-    let r = &st["rx"][n.checked_sub(1)?];
+    // a receiver that is not there (wbs-ndi-rx9) has no path: Value indexing gives Null, not None
+    let r = st["rx"].get(n.checked_sub(1)?)?;
     let src = r["source"].as_str().unwrap_or("");
     let mut h = Hop::new().origin(if src.is_empty() { "NDI: no source".to_string() } else { format!("NDI: {src}") });
     // The source is one of this Tap's own transmitters: the path goes on through that transmitter's input flow.
@@ -167,6 +168,9 @@ mod tests {
     #[test]
     fn the_path_follows_its_source() {
         use wbs_plugin::path::Input;
+        // a receiver that is not there has no path
+        assert!(super::hop("wbs-ndi-rx9").is_none());
+        assert!(super::hop("wbs-ndi-rx0").is_none());
         use wbs_rackio::lock;
         let set = |source: &str, enable: bool| {
             let mut g = lock(crate::st());
