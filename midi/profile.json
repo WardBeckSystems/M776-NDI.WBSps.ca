@@ -1,0 +1,104 @@
+{
+  "midi_ci_version": 2,
+  "status": "draft",
+  "profile_messages": {
+    "20": "Profile Inquiry",
+    "21": "Reply to Profile Inquiry",
+    "22": "Set Profile On",
+    "23": "Set Profile Off",
+    "24": "Profile Enabled Report",
+    "25": "Profile Disabled Report"
+  },
+  "models": [
+    "M776"
+  ],
+  "names": [
+    "NDI Transmitter",
+    "NDI Receiver"
+  ],
+  "devices": [
+    {
+      "plugin": "ndi",
+      "bucket": "MOIP",
+      "bucket_identifier": 16,
+      "profile_identifier": [
+        "7D",
+        "00",
+        "00",
+        "10",
+        "01"
+      ],
+      "resources": [
+        "ResourceList",
+        "DeviceInfo",
+        "State"
+      ],
+      "parameters": [
+        {
+          "path": "ndi/rx1/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/rx1/source",
+          "kind": "text"
+        },
+        {
+          "path": "ndi/rx2/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/rx2/source",
+          "kind": "text"
+        },
+        {
+          "path": "ndi/rx3/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/rx3/source",
+          "kind": "text"
+        },
+        {
+          "path": "ndi/rx4/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/rx4/source",
+          "kind": "text"
+        },
+        {
+          "path": "ndi/tx1/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/tx1/src",
+          "kind": "text"
+        },
+        {
+          "path": "ndi/tx2/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/tx2/src",
+          "kind": "text"
+        },
+        {
+          "path": "ndi/tx3/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/tx3/src",
+          "kind": "text"
+        },
+        {
+          "path": "ndi/tx4/enable",
+          "kind": "bool"
+        },
+        {
+          "path": "ndi/tx4/src",
+          "kind": "text"
+        }
+      ]
+    }
+  ]
+}
