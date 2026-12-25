@@ -451,20 +451,32 @@ impl Drop for Receiver {
     }
 }
 
-/// Gives the frame's planar float channels at MXL level (None: the frame is not planar float, or it is empty).
+/// Gives the frame's planar float channels at MXL level (None: the frame is not planar float, it is empty, or its
+/// stride or data pointer cannot hold the channel rows).
 ///
-/// Why: the SDK gives one block with a stride. The MXL flow takes one vector for each channel.
+/// Why: the SDK gives one block with a stride. The MXL flow takes one vector for each channel. The stride comes with a
+/// frame from the network side, so it is checked before any row is read: a negative stride would point far outside the
+/// block, a short one would read the next row or past the block, and an uneven one would give a row that is not aligned.
 ///
 /// # Safety
-/// `frame` is a frame that the SDK filled: p_data holds no_channels rows of channel_stride_in_bytes.
+/// `frame` is a frame that the SDK filled: p_data holds no_channels rows of channel_stride_in_bytes. The SDK gives no
+/// length of the block, so this one fact cannot be checked here.
 unsafe fn planar(frame: &AudioFrameV3) -> Option<Audio> {
     if frame.fourcc != FOURCC_FLTP || frame.p_data.is_null() || frame.no_channels <= 0 || frame.no_samples <= 0 {
         return None;
     }
+    let channel_count = frame.no_channels as usize;
     let sample_count = frame.no_samples as usize;
-    let channels = (0..frame.no_channels as usize)
+    let stride = usize::try_from(frame.channel_stride_in_bytes).ok()?;
+    let row_length = sample_count.checked_mul(std::mem::size_of::<f32>())?;
+    if stride < row_length || !stride.is_multiple_of(std::mem::align_of::<f32>()) || !(frame.p_data as usize).is_multiple_of(std::mem::align_of::<f32>()) {
+        return None;
+    }
+    // The end of the last row must be a distance that a pointer can hold (this matters on a 32-bit machine).
+    (channel_count - 1).checked_mul(stride)?.checked_add(row_length).filter(|length| *length <= isize::MAX as usize)?;
+    let channels = (0..channel_count)
         .map(|channel| {
-            let row = frame.p_data.add(channel * frame.channel_stride_in_bytes as usize) as *const f32;
+            let row = frame.p_data.add(channel * stride) as *const f32;
             std::slice::from_raw_parts(row, sample_count).iter().map(|sample| (*sample * NDI_TO_MXL) as f64).collect()
         })
         .collect();
@@ -601,6 +613,30 @@ mod tests {
         // +4 dBu in NDI (1.0) is −20 dBFS in the pool (0.1).
         assert!((planes.channels[1][2] + 0.03).abs() < 1e-6);
         assert!((planes.channels[0][0] - 0.01).abs() < 1e-6);
+    }
+
+    /// Checks that `planar` refuses a stride or a data pointer that cannot hold the channel rows.
+    #[test]
+    fn planar_refuses_a_bad_stride() {
+        let mut data: Vec<f32> = vec![0.0; 8];
+        let start = data.as_mut_ptr() as *mut u8;
+        let frame = |p_data: *mut u8, channel_stride_in_bytes: i32| AudioFrameV3 {
+            sample_rate: 48000,
+            no_channels: 2,
+            no_samples: 3,
+            fourcc: FOURCC_FLTP,
+            p_data,
+            channel_stride_in_bytes,
+            ..Default::default()
+        };
+        // Negative, zero, shorter than one row of 3 samples (12 bytes), and not a multiple of 4.
+        for stride in [i32::MIN, -16, 0, 4, 8, 13, 14] {
+            assert!(unsafe { planar(&frame(start, stride)) }.is_none(), "stride {stride}");
+        }
+        // A data pointer that is not aligned for a float. It is never read.
+        assert!(unsafe { planar(&frame(start.wrapping_add(1), 16)) }.is_none());
+        // Rows with no padding are the shortest good stride.
+        assert!(unsafe { planar(&frame(start, 12)) }.is_some());
     }
 
     /// Checks the tally both ways with the real runtime: a receiver of our own sender sends PROGRAM, and the sender
