@@ -249,6 +249,13 @@ fn advertiser(advertising: &Advertising) -> Option<&'static Mutex<Advertiser>> {
         .ok()
 }
 
+/// Gives true when a receiver can be advertised: a runtime with advertising and a configured NDI Discovery Server.
+///
+/// Why: only then can a control tool connect a receiver that takes no source (receivers.rs `needs_receiver`).
+pub fn can_advertise() -> bool {
+    runtime().ok().and_then(|ndi| ndi.advertising.as_ref()).and_then(advertiser).is_some()
+}
+
 // The SDK's calls are thread safe. Here, one thread at a time uses each instance, as the SDK asks.
 unsafe impl Send for Ndi {}
 unsafe impl Sync for Ndi {}
