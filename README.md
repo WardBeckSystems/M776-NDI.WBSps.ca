@@ -80,6 +80,22 @@ NDI IN (a receiver):
 | OUT | The MXL flow that it writes (`NDI RX <n>`, id `wbs-ndi-rx<n>`). Green while audio comes. Below it, `<n> SLIP` in red after a slip (only when there was one). |
 | Meter | One micro POD-22 bar for each channel (max. 8), in pairs. |
 
+### NDI control tools
+
+Each NDI IN is advertised on the **NDI Discovery Server**, so that an NDI control tool can see it and connect it to a
+source. This needs:
+
+- NDI runtime 6.2 or newer on the Tap's computer.
+- A discovery server, set in the NDI configuration of the Tap's computer (NDI Access Manager, or `ndi-config.v1.json`:
+  `{"ndi": {"networks": {"discovery": "<address>"}}}`). Restart the Tap after you change it.
+
+`GET /api/ndi` → `.rx[n].advertised` is true when the receiver is listed. A source that a tool connects goes into
+SOURCE and turns RECEIVE on. A disconnect from the tool gives `NO SOURCE`. Anyone who can reach the discovery server
+can switch the receivers; without a discovery server nothing is advertised.
+
+The receiver advertiser is part of the standard NDI SDK (NDI's documentation,
+[NDI Recv Discovery, Monitor, and Control](https://docs.ndi.video/all/developing-with-ndi/sdk/ndi-recv-discovery-monitor-and-control)).
+
 Without the NDI runtime, each module shows the yellow **NO NDI** alarm, and SEND and RECEIVE do not operate.
 Without the Tap, each module shows **NO TAP**.
 
@@ -150,7 +166,7 @@ POST /api/ndi   {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 | `runtime` | `loaded`, `version`, `path` of the library, `error` (the reason when it did not load) |
 | `sources` | Each NDI source that the finder hears: `name`, `url` |
 | `tx[]` | `n`, `enable`, `name`, `src`, `src_label`, `channels`, `rate`, `connections`, `dbfs[]`, `sending`, `error`, `tally` |
-| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error`, `tally`, `sender` (see [Identity](#identity)) |
+| `rx[]` | `n`, `enable`, `source`, `flow`, `label`, `channels`, `rate`, `connections`, `age_s` (−1: no audio yet), `slips`, `buffer_ms`, `receiving`, `dbfs[]`, `error`, `tally`, `sender` (see [Identity](#identity)), `advertised` (see [NDI control tools](#ndi-control-tools)) |
 | `refused` | The reason when the install profile allows no transmitter, else `null` |
 
 `POST` fields (each POST changes one `tx` or one `rx`, or one of each; the reply is the `GET` reply):

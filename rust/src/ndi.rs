@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The binding to the NDI® runtime: the finder, the audio receiver and the audio sender, their tally, and the
-//! sender's connection metadata (its identity, meta.rs).
+//! The binding to the NDI® runtime: the finder, the audio receiver and the audio sender, their tally, the
+//! sender's connection metadata (its identity, meta.rs), and the receiver advertiser.
 //!
 //! Why a separate file: this is the only file that calls the NDI (Network Device Interface) SDK (Software Development
 //! Kit). The Tap loads the runtime at run time. It never links it and this repository never ships it. No SDK file is in
@@ -9,6 +9,11 @@
 //!
 //! The structures are the SDK's C layouts (Processing.NDI.structs.h, .Find.h, .Recv.h, .Send.h of SDK v5 / v6).
 //! A test checks their sizes and offsets.
+//!
+//! The receiver advertiser (Processing.NDI.RecvAdvertiser.h) lists a receiver on the NDI Discovery Server, so that
+//! NDI control tools can see it and connect it to a source (NDI.WBSps.ca#8). It is part of the standard SDK, not only
+//! of the Advanced SDK (NDI's own documentation, "NDI Recv Discovery, Monitor, and Control"). Runtimes older than
+//! NDI 6.2 do not have it: then the receivers work as before and are not advertised.
 //!
 //! The Tap looks for the library in this order. The first library found is used:
 //! - WBS_NDI_LIB: a full path (an override).
@@ -24,7 +29,9 @@
 
 use crate::retry::Retry;
 use std::ffi::{c_char, c_void, CStr, CString};
+use std::sync::Mutex;
 use std::time::Duration;
+use wbs_rackio::lock;
 
 /// An instance handle that the SDK gives (a finder, a receiver or a sender).
 ///
@@ -174,12 +181,72 @@ pub struct Ndi {
     recv_free_metadata: unsafe extern "C" fn(Instance, *const MetadataFrame),
     recv_get_no_connections: unsafe extern "C" fn(Instance) -> i32,
     recv_set_tally: unsafe extern "C" fn(Instance, *const Tally) -> bool,
+    receive_connect: unsafe extern "C" fn(Instance, *const Source),
+    /// None: the runtime is older than NDI 6.2.
+    advertising: Option<Advertising>,
     send_create: unsafe extern "C" fn(*const SendCreate) -> Instance,
     send_destroy: unsafe extern "C" fn(Instance),
     send_send_audio_v3: unsafe extern "C" fn(Instance, *const AudioFrameV3),
     send_get_no_connections: unsafe extern "C" fn(Instance, u32) -> i32,
     send_get_tally: unsafe extern "C" fn(Instance, *mut Tally, u32) -> bool,
     send_add_connection_metadata: unsafe extern "C" fn(Instance, *const MetadataFrame),
+}
+
+/// The SDK calls that advertise a receiver and follow what a control tool does to it.
+///
+/// Why: they are found together, so that a receiver is never advertised when its source changes cannot be read.
+struct Advertising {
+    advertiser_create: unsafe extern "C" fn(*const c_void) -> Instance,
+    advertiser_add_receiver: unsafe extern "C" fn(Instance, Instance, bool, bool, *const c_char) -> bool,
+    advertiser_delete_receiver: unsafe extern "C" fn(Instance, Instance) -> bool,
+    receive_get_source_name: unsafe extern "C" fn(Instance, *mut *const c_char, u32) -> bool,
+    receive_free_string: unsafe extern "C" fn(Instance, *const c_char),
+}
+
+impl Advertising {
+    /// Finds the calls in the library (None: one of them is not there).
+    ///
+    /// Why: an older runtime must still load, so a missing call is not an error.
+    fn find(library: &libloading::Library) -> Option<Advertising> {
+        macro_rules! symbol {
+            ($name:literal) => {
+                *unsafe { library.get($name) }.ok()?
+            };
+        }
+        Some(Advertising {
+            advertiser_create: symbol!(b"NDIlib_recv_advertiser_create\0"),
+            advertiser_add_receiver: symbol!(b"NDIlib_recv_advertiser_add_receiver\0"),
+            advertiser_delete_receiver: symbol!(b"NDIlib_recv_advertiser_del_receiver\0"),
+            receive_get_source_name: symbol!(b"NDIlib_recv_get_source_name\0"),
+            receive_free_string: symbol!(b"NDIlib_recv_free_string\0"),
+        })
+    }
+}
+
+/// The one receiver advertiser of this process. It lives as long as the Tap.
+///
+/// Why: all four receivers are added to the same advertiser.
+struct Advertiser(Instance);
+unsafe impl Send for Advertiser {}
+
+/// The advertiser, or the reason why there is none. It tries again after 30 seconds (see retry.rs).
+///
+/// Why: the SDK gives no advertiser while no NDI Discovery Server is configured.
+static ADVERTISER: Retry<Mutex<Advertiser>> = Retry::new(Duration::from_secs(30));
+
+/// Gives the advertiser. The first call that succeeds makes it (with the discovery server of the NDI configuration).
+///
+/// Why: `Receiver::advertise` needs it. The mutex lets one receiver thread at a time use it, as the SDK asks.
+fn advertiser(advertising: &Advertising) -> Option<&'static Mutex<Advertiser>> {
+    ADVERTISER
+        .get(false, || {
+            let instance = unsafe { (advertising.advertiser_create)(std::ptr::null()) };
+            if instance.is_null() {
+                return Err("no NDI Discovery Server is configured".into());
+            }
+            Ok(Mutex::new(Advertiser(instance)))
+        })
+        .ok()
 }
 
 // The SDK's calls are thread safe. Here, one thread at a time uses each instance, as the SDK asks.
@@ -260,6 +327,8 @@ impl Ndi {
             recv_free_metadata: symbol!(b"NDIlib_recv_free_metadata\0"),
             recv_get_no_connections: symbol!(b"NDIlib_recv_get_no_connections\0"),
             recv_set_tally: symbol!(b"NDIlib_recv_set_tally\0"),
+            receive_connect: symbol!(b"NDIlib_recv_connect\0"),
+            advertising: Advertising::find(&library),
             send_create: symbol!(b"NDIlib_send_create\0"),
             send_destroy: symbol!(b"NDIlib_send_destroy\0"),
             send_send_audio_v3: symbol!(b"NDIlib_send_send_audio_v3\0"),
@@ -353,10 +422,15 @@ impl Drop for Finder {
     }
 }
 
-/// A receiver of one NDI source, audio only.
+/// A receiver of one NDI source (or of none), audio only.
 ///
-/// Why: each NDI receive thread (receivers.rs) owns one receiver.
-pub struct Receiver(Instance);
+/// Why: each NDI receive thread (receivers.rs) owns one receiver. It keeps the receiver when the source changes, so
+/// that a control tool keeps seeing the same receiver.
+pub struct Receiver {
+    instance: Instance,
+    /// The receiver is on the advertiser's list.
+    advertised: bool,
+}
 unsafe impl Send for Receiver {}
 
 /// The error when the receiver's connection fails.
@@ -382,7 +456,8 @@ pub enum Frame {
 }
 
 impl Receiver {
-    /// Makes a receiver of the source `source`, seen on the network as `name` (None: no runtime, or the SDK refused).
+    /// Makes a receiver of the source `source` ("": no source yet), seen on the network as `name` (None: no runtime,
+    /// or the SDK refused).
     ///
     /// Why: it asks for audio only, so that no video uses the network.
     pub fn new(source: &str, name: &str) -> Option<Receiver> {
@@ -390,14 +465,59 @@ impl Receiver {
         let source_name = CString::new(source).ok()?;
         let own_name = CString::new(name).ok()?;
         let settings = ReceiveCreateV3 {
-            source_to_connect_to: Source { p_ndi_name: source_name.as_ptr(), p_url_address: std::ptr::null() },
+            source_to_connect_to: Source { p_ndi_name: if source.is_empty() { std::ptr::null() } else { source_name.as_ptr() }, p_url_address: std::ptr::null() },
             color_format: COLOR_FASTEST,
             bandwidth: BANDWIDTH_AUDIO_ONLY,
             allow_video_fields: false,
             p_ndi_recv_name: own_name.as_ptr(),
         };
         let instance = unsafe { (ndi.recv_create_v3)(&settings) };
-        (!instance.is_null()).then_some(Receiver(instance))
+        (!instance.is_null()).then_some(Receiver { instance, advertised: false })
+    }
+
+    /// Changes the source of the receiver to `source` ("": no source).
+    ///
+    /// Why: receivers.rs follows SOURCE and RECEIVE without a new receiver.
+    pub fn connect(&self, source: &str) {
+        let (Ok(ndi), Ok(source_name)) = (runtime(), CString::new(source)) else { return };
+        let target = Source { p_ndi_name: source_name.as_ptr(), p_url_address: std::ptr::null() };
+        // The SDK copies the name, so `source_name` may go after the call.
+        unsafe { (ndi.receive_connect)(self.instance, if source.is_empty() { std::ptr::null() } else { &target }) };
+    }
+
+    /// Lists the receiver on the NDI Discovery Server, where control tools can connect it. Gives true when it is
+    /// listed. It gives false while the runtime is too old or no discovery server is configured.
+    ///
+    /// Why: NDI.WBSps.ca#8. receivers.rs calls it until it gives true.
+    pub fn advertise(&mut self) -> bool {
+        if !self.advertised {
+            if let Some(advertising) = runtime().ok().and_then(|ndi| ndi.advertising.as_ref()) {
+                if let Some(list) = advertiser(advertising) {
+                    let list = lock(list);
+                    // Controlling and monitoring are allowed. No input group.
+                    self.advertised = unsafe { (advertising.advertiser_add_receiver)(list.0, self.instance, true, true, std::ptr::null()) };
+                }
+            }
+        }
+        self.advertised
+    }
+
+    /// Gives the name of the receiver's source when the SDK says that it changed since the last call ("": no source),
+    /// else None. It does not wait.
+    ///
+    /// Why: a control tool connects the receiver inside the SDK. receivers.rs takes the new source into SOURCE.
+    pub fn source_change(&self) -> Option<String> {
+        let advertising = runtime().ok()?.advertising.as_ref()?;
+        let mut name: *const c_char = std::ptr::null();
+        let changed = unsafe { (advertising.receive_get_source_name)(self.instance, &mut name, 0) };
+        let text = if name.is_null() {
+            String::new()
+        } else {
+            let text = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+            unsafe { (advertising.receive_free_string)(self.instance, name) };
+            text
+        };
+        changed.then_some(text)
     }
 
     /// Waits up to `timeout_milliseconds` for audio or metadata. Ok(None): no such frame came in that time. Err: the
@@ -409,16 +529,16 @@ impl Receiver {
         let Ok(ndi) = runtime() else { return Err(Lost) };
         let mut audio = AudioFrameV3::default();
         let mut metadata = MetadataFrame { length: 0, timecode: 0, p_data: std::ptr::null_mut() };
-        let frame_type = unsafe { (ndi.recv_capture_v3)(self.0, std::ptr::null_mut(), &mut audio, (&mut metadata as *mut MetadataFrame).cast(), timeout_milliseconds) };
+        let frame_type = unsafe { (ndi.recv_capture_v3)(self.instance, std::ptr::null_mut(), &mut audio, (&mut metadata as *mut MetadataFrame).cast(), timeout_milliseconds) };
         match frame_type {
             FRAME_AUDIO => {
                 let out = unsafe { planar(&audio) };
-                unsafe { (ndi.recv_free_audio_v3)(self.0, &audio) };
+                unsafe { (ndi.recv_free_audio_v3)(self.instance, &audio) };
                 Ok(out.map(Frame::Audio))
             }
             FRAME_METADATA => {
                 let text = if metadata.p_data.is_null() { String::new() } else { unsafe { CStr::from_ptr(metadata.p_data) }.to_string_lossy().into_owned() };
-                unsafe { (ndi.recv_free_metadata)(self.0, &metadata) };
+                unsafe { (ndi.recv_free_metadata)(self.instance, &metadata) };
                 Ok(Some(Frame::Meta(text)))
             }
             FRAME_ERROR => Err(Lost),
@@ -430,7 +550,7 @@ impl Receiver {
     ///
     /// Why: GET /api/ndi gives it as `.rx[n].connections`.
     pub fn connections(&self) -> i32 {
-        runtime().map(|ndi| unsafe { (ndi.recv_get_no_connections)(self.0) }).unwrap_or(0)
+        runtime().map(|ndi| unsafe { (ndi.recv_get_no_connections)(self.instance) }).unwrap_or(0)
     }
 
     /// Sends the tally `tally` upstream, to the source. Gives false while the receiver is not connected.
@@ -438,7 +558,7 @@ impl Receiver {
     /// Why: receivers.rs sends PROGRAM while wbs-ndi-rx<n> is routed live, so that the source's own tally lights. The SDK
     /// keeps the value and sends it again when the receiver connects.
     pub fn set_tally(&self, tally: Tally) -> bool {
-        runtime().is_ok_and(|ndi| unsafe { (ndi.recv_set_tally)(self.0, &tally) })
+        runtime().is_ok_and(|ndi| unsafe { (ndi.recv_set_tally)(self.instance, &tally) })
     }
 }
 
@@ -446,7 +566,15 @@ impl Drop for Receiver {
     /// Destroys the SDK's receiver. Why: each SDK instance must be destroyed once.
     fn drop(&mut self) {
         if let Ok(ndi) = runtime() {
-            unsafe { (ndi.recv_destroy)(self.0) }
+            // A receiver leaves the advertiser's list before it is destroyed.
+            if self.advertised {
+                if let Some(advertising) = &ndi.advertising {
+                    if let Some(list) = advertiser(advertising) {
+                        unsafe { (advertising.advertiser_delete_receiver)(lock(list).0, self.instance) };
+                    }
+                }
+            }
+            unsafe { (ndi.recv_destroy)(self.instance) }
         }
     }
 }

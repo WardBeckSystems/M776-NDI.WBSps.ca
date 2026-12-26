@@ -3,13 +3,17 @@
 //! MXL (Media eXchange Layer) pool as wbs-ndi-rx<n>.
 //!
 //! Why a separate file: the receiver thread and its flow are one job, apart from the API (Application Programming
-//! Interface, lib.rs) and the transmitters (transmitters.rs). lib.rs calls `run` from `post` and `start`. Each 500 milliseconds
-//! the thread sends the receiver's tally upstream (tally.rs sets it: PROGRAM while the flow is routed live).
+//! Interface, lib.rs) and the transmitters (transmitters.rs). lib.rs calls `run` from `start`; the thread follows
+//! RECEIVE and SOURCE by itself. Each 500 milliseconds the thread sends the receiver's tally upstream (tally.rs sets
+//! it: PROGRAM while the flow is routed live).
+//!
+//! Each receiver is advertised on the NDI Discovery Server, when one is configured. An NDI control tool can then
+//! connect it: the new source goes into SOURCE and RECEIVE goes on, as a pick on the face does. A disconnect from the
+//! tool is NO SOURCE (NDI.WBSps.ca#8).
 
 use crate::fifo::Fifo;
-use crate::{ndi, receiver_flow_id, receiver_label, state};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use crate::{ndi, receiver_flow_id, receiver_label, state, store, ReceiverState};
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
 use wbs_rackio::{lock, peaks, MAX_BLOCK, MAX_CHANNELS, RING_S};
@@ -49,28 +53,39 @@ fn receiver_flow(index: usize, channel_count: usize, rate: u32) -> Arc<MxlFlow> 
     flow
 }
 
-/// Stops the thread of receiver `index` (0 … 3) and starts a new one.
+/// Clears the live values that belong to the receiver's source.
 ///
-/// Why: a change of RECEIVE or SOURCE needs a new NDI receiver. The thread runs also when the receiver is off,
-/// because it writes silence into the flow.
+/// Why: after a change of SOURCE or RECEIVE, the levels, the slips and above all the identity of the old source must
+/// not stay (the loop guards read the identity).
+pub(crate) fn forget_source(receiver: &mut ReceiverState) {
+    receiver.last = None;
+    receiver.connections = 0;
+    receiver.peak.clear();
+    receiver.error.clear();
+    receiver.slips = 0;
+    receiver.buffer_milliseconds = 0;
+    receiver.sender = None;
+}
+
+/// Takes the source that a control tool gave to the receiver ("": it took the source away): SOURCE and RECEIVE change
+/// as they do for a pick on the face.
+///
+/// Why: NDI.WBSps.ca#8. The face, the saved settings and the signal path must show what the receiver takes.
+fn take_source(receiver: &mut ReceiverState, source: &str) {
+    receiver.source = source.to_string();
+    receiver.enable = !source.is_empty();
+    forget_source(receiver);
+}
+
+/// Starts the thread of receiver `index` (0 … 3). A second call does nothing.
+///
+/// Why: one thread and one NDI receiver for each slot, for as long as the Tap runs. The thread runs also when the
+/// receiver is off, because it writes silence into the flow and a control tool must see the receiver.
 pub(crate) fn run(index: usize) {
-    let stop = Arc::new(AtomicBool::new(false));
-    let old = lock(state()).receivers[index].stop.replace(stop.clone());
-    if let Some(old_stop) = old {
-        old_stop.store(true, Ordering::Release);
-    }
-    {
-        let mut rack = lock(state());
-        let receiver = &mut rack.receivers[index];
-        receiver.last = None;
-        receiver.connections = 0;
-        receiver.peak.clear();
-        receiver.error.clear();
-        receiver.slips = 0;
-        receiver.buffer_milliseconds = 0;
-        receiver.sender = None;
-    }
-    std::thread::Builder::new().name(format!("ndi-rx-{}", index + 1)).spawn(move || worker(index, &stop)).ok();
+    static STARTED: [Once; crate::SLOTS] = [Once::new(), Once::new(), Once::new(), Once::new()];
+    STARTED[index].call_once(|| {
+        std::thread::Builder::new().name(format!("ndi-rx-{}", index + 1)).spawn(move || worker(index)).ok();
+    });
 }
 
 /// The pacing step: the loop writes when at least 5 milliseconds of samples are due.
@@ -78,17 +93,13 @@ pub(crate) fn run(index: usize) {
 /// Why: the ring moves in small even steps on the clock; the NDI capture waits at most this long for a frame.
 const TICK_MILLISECONDS: u32 = 5;
 
-/// Runs receiver `index` until `stop` is set: it connects to the NDI source and puts each audio frame into its buffer
+/// Runs receiver `index`: it connects to the NDI source and puts each audio frame into its buffer
 /// (fifo.rs). Each 5 milliseconds it writes the due samples from the buffer into the flow, on the TAI (International
 /// Atomic Time) clock (silence when the buffer is empty or no source is set).
 ///
 /// Why: the router and the meters read the flow on the clock. The flow must move also without a source, and the
 /// network's jitter must not reach the ring (NDI.WBSps.ca#2).
-fn worker(index: usize, stop: &AtomicBool) {
-    let (enable, source) = {
-        let rack = lock(state());
-        (rack.receivers[index].enable, rack.receivers[index].source.clone())
-    };
+fn worker(index: usize) {
     // The flow is always there for the router: silence at 48 kHz stereo until a source sets its width and rate.
     let (channel_count, rate) = {
         let rack = lock(state());
@@ -101,29 +112,59 @@ fn worker(index: usize, stop: &AtomicBool) {
     // The slips of the earlier buffers and writers of this thread (a format change makes new ones).
     let mut slips_before = 0u64;
     let mut receiver: Option<ndi::Receiver> = None;
+    // The source that the NDI receiver is set to ("": none, or RECEIVE is off).
+    let mut joined = String::new();
     // The tally that went upstream on this receiver (None: not sent yet; a new receiver sends again).
     let mut sent: Option<ndi::Tally> = None;
     let mut quiet = Instant::now();
     let mut counted = Instant::now();
     let mut tries = Instant::now() - Duration::from_secs(10);
-    while !stop.load(Ordering::Acquire) {
-        if enable && !source.is_empty() && receiver.is_none() && tries.elapsed() >= Duration::from_secs(1) {
+    loop {
+        // A control tool changed the source inside the SDK: take it into SOURCE and RECEIVE.
+        let change = receiver.as_ref().and_then(ndi::Receiver::source_change).filter(|name| *name != joined);
+        if let Some(name) = &change {
+            wbs_log::info("ndi", &format!("NDI RX {}: a control tool set the source to \"{name}\"", index + 1));
+            take_source(&mut lock(state()).receivers[index], name);
+            // The save waits for the disk, which can take 1 s: this thread must go on writing the flow.
+            std::thread::spawn(store::save);
+        }
+        let wanted = {
+            let rack = lock(state());
+            let settings = &rack.receivers[index];
+            if settings.enable { settings.source.clone() } else { String::new() }
+        };
+        if wanted != joined || change.is_some() {
+            // A control tool's change is already made in the SDK.
+            if let Some(connected) = receiver.as_ref().filter(|_| change.as_ref() != Some(&wanted)) {
+                connected.connect(&wanted);
+            }
+            joined = wanted;
+            // The new source starts with an empty buffer and no slips.
+            forget_source(&mut lock(state()).receivers[index]);
+            fifo = Fifo::new(flow.channel_count, flow.sample_rate);
+            writer = ClockedWriter::default();
+            slips_before = 0;
+            if !joined.is_empty() {
+                wbs_log::info("ndi", &format!("NDI RX {}: receiving NDI \"{joined}\" into {}", index + 1, receiver_flow_id(index + 1)));
+            }
+        }
+        if receiver.is_none() && tries.elapsed() >= Duration::from_secs(1) {
             tries = Instant::now();
-            match ndi::runtime() {
-                Err(load_error) => lock(state()).receivers[index].error = load_error.to_string(),
-                Ok(_) => match ndi::Receiver::new(&source, &format!("WBS NDI RX {}", index + 1)) {
-                    Some(made) => {
-                        wbs_log::info("ndi", &format!("NDI RX {}: receiving NDI \"{source}\" into {}", index + 1, receiver_flow_id(index + 1)));
-                        {
-                            let mut rack = lock(state());
-                            rack.receivers[index].error.clear();
-                            rack.receivers[index].sender = None;
-                        }
+            let failure = match ndi::runtime() {
+                Err(load_error) => Some(load_error),
+                Ok(_) => match ndi::Receiver::new(&joined, &format!("WBS NDI RX {}", index + 1)) {
+                    Some(mut made) => {
+                        made.advertise();
                         receiver = Some(made);
                         sent = None;
+                        None
                     }
-                    None => lock(state()).receivers[index].error = format!("could not receive \"{source}\""),
+                    None => Some(format!("could not receive \"{joined}\"")),
                 },
+            };
+            // Without a source, a missing receiver is not an error of this slot.
+            if !joined.is_empty() {
+                lock(state()).receivers[index].error = failure.unwrap_or_default();
             }
         }
         let got = match &receiver {
@@ -138,7 +179,7 @@ fn worker(index: usize, stop: &AtomicBool) {
                 }
                 Ok(None) => None,
                 Err(ndi::Lost) => {
-                    lock(state()).receivers[index].error = format!("\"{source}\": connection lost");
+                    lock(state()).receivers[index].error = format!("\"{joined}\": connection lost");
                     receiver = None;
                     None
                 }
@@ -192,7 +233,29 @@ fn worker(index: usize, stop: &AtomicBool) {
                     sent = Some(want);
                 }
             }
-            lock(state()).receivers[index].connections = receiver.as_ref().map_or(0, |connected| connected.connections());
+            let connections = receiver.as_ref().map_or(0, |connected| connected.connections());
+            // Tried again until it succeeds: a runtime or a discovery server can come later.
+            let advertised = receiver.as_mut().is_some_and(ndi::Receiver::advertise);
+            let mut rack = lock(state());
+            rack.receivers[index].connections = connections;
+            rack.receivers[index].advertised = advertised;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Checks that a source from a control tool turns RECEIVE on, a disconnect turns it off, and both clear the old
+    /// source's identity (NDI.WBSps.ca#8).
+    #[test]
+    fn a_control_tools_source_is_taken_as_a_pick() {
+        let mut receiver = ReceiverState { slips: 3, sender: Some(crate::meta::SenderId { device_id: "old".into(), transmitter: 1 }), ..Default::default() };
+        take_source(&mut receiver, "ELSEWHERE (STUDIO A)");
+        assert_eq!((receiver.source.as_str(), receiver.enable, receiver.slips), ("ELSEWHERE (STUDIO A)", true, 0));
+        assert_eq!(receiver.sender, None);
+        take_source(&mut receiver, "");
+        assert_eq!((receiver.source.as_str(), receiver.enable), ("", false));
     }
 }

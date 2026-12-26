@@ -29,7 +29,8 @@
 //! API:
 //! - GET  /api/ndi: `{runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...], refused}`
 //!   (`tx[n].tally {program, preview}`: what the transmitter's receivers say; `rx[n].tally`: what the receiver sends
-//!   up; `rx[n].sender {device_id, tx}`: the Ward-Beck identity of the source, null for a sender of another maker)
+//!   up; `rx[n].sender {device_id, tx}`: the Ward-Beck identity of the source, null for a sender of another maker;
+//!   `rx[n].advertised`: NDI control tools can see and connect the receiver)
 //! - POST /api/ndi: {"tx": {"n": 1, "enable": true, "src": "<flow id>", "name": "WBS NDI 1"}}
 //! - POST /api/ndi: {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
 //!
@@ -125,8 +126,8 @@ struct ReceiverState {
     tally: ndi::Tally,
     /// The Ward-Beck identity in the source's connection metadata (meta.rs). None: not got yet, or another maker.
     sender: Option<meta::SenderId>,
-    /// Tells the running thread to stop. Each start replaces it.
-    stop: Option<Arc<AtomicBool>>,
+    /// The receiver is listed on the NDI Discovery Server, where control tools can connect it.
+    advertised: bool,
 }
 
 /// The whole rack: the transmitters, the receivers and the NDI sources that the finder hears.
@@ -189,6 +190,7 @@ pub fn status() -> Value {
             "n": index + 1, "enable": receiver.enable, "source": receiver.source, "flow": receiver_flow_id(index + 1),
             "label": receiver_label(index + 1), "channels": receiver.channels, "rate": receiver.rate, "connections": receiver.connections, "age_s": age,
             "slips": receiver.slips, "buffer_ms": receiver.buffer_milliseconds, "receiving": receiver.enable && (0.0..1.0).contains(&age), "dbfs": decibels_full_scale(&receiver.peak), "error": receiver.error, "tally": tally::json(receiver.tally),
+            "advertised": receiver.advertised,
             "sender": receiver.sender.as_ref().map(|sender| json!({"device_id": sender.device_id, "tx": sender.transmitter})),
         })
     }).collect();
@@ -241,8 +243,9 @@ pub fn would_start(body: &Map<String, Value>) -> bool {
 
 /// Applies one POST /api/ndi, saves the settings and gives the rack (as `status`).
 ///
-/// Why: this is the only path that changes a transmitter or a receiver. It starts the thread again only when a
-/// setting that the thread uses changes.
+/// Why: this is the only path by which the API changes a transmitter or a receiver (a control tool changes a
+/// receiver's source in receivers.rs). It starts a transmitter's thread again only when a setting that the thread
+/// uses changes.
 pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
     if let Some(settings) = body.get("tx").and_then(Value::as_object) {
         let index = slot(settings)?;
@@ -276,22 +279,22 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
     }
     if let Some(settings) = body.get("rx").and_then(Value::as_object) {
         let index = slot(settings)?;
-        let mut restart = false;
-        {
-            let mut rack = lock(state());
-            let receiver = &mut rack.receivers[index];
-            if let Some(value) = settings.get("enable") {
-                receiver.enable = value.as_bool().ok_or("enable must be true or false")?;
-                restart = true;
-            }
-            if let Some(value) = settings.get("source") {
-                let source = value.as_str().ok_or("source must be an NDI source name")?.to_string();
-                restart |= source != receiver.source;
-                receiver.source = source;
+        let mut rack = lock(state());
+        let receiver = &mut rack.receivers[index];
+        // The receiver's thread (receivers.rs) sees the change and connects.
+        if let Some(value) = settings.get("enable") {
+            let enable = value.as_bool().ok_or("enable must be true or false")?;
+            if enable != receiver.enable {
+                receiver.enable = enable;
+                receivers::forget_source(receiver);
             }
         }
-        if restart {
-            receivers::run(index);
+        if let Some(value) = settings.get("source") {
+            let source = value.as_str().ok_or("source must be an NDI source name")?.to_string();
+            if source != receiver.source {
+                receiver.source = source;
+                receivers::forget_source(receiver);
+            }
         }
     }
     store::save();

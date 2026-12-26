@@ -45,5 +45,10 @@ You need the NDI runtime (see [README.md](README.md#the-ndi-runtime)).
    gives the web control link, and that the link opens MOIP → NDI of this Tap. On this Tap, NDI IN 1 on
    `<THIS MACHINE> (WBS NDI 1)`: `GET /api/ndi` → `.rx[0].sender` is `{device_id: <the IS-12 id of ndi>, tx: 1}`.
 
+12. Control tools: set a discovery server in the NDI configuration (`ndi-discovery-server` is in the SDK's `bin`
+    folder) and restart the Tap. Each `.rx[n].advertised` is true. In an NDI control tool (or the SDK's examples
+    `NDIlib_Recv_Listener` and `NDIlib_Recv_Listener_Advanced`), make sure that `WBS NDI RX 1 … 4` are listed. Connect
+    one to a source: NDI IN shows the source and RECEIVE comes on. Disconnect it: NDI IN shows `NO SOURCE`.
+
 Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI OUT 1 came back
 on NDI IN 1 at the same level.
