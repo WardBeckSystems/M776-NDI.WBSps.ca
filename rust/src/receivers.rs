@@ -94,8 +94,8 @@ pub(crate) fn audio_latency(timestamp: i64, now: SystemTime, waiting_millisecond
 
 /// Starts the thread of receiver `index` (0 … 3). A second call does nothing.
 ///
-/// Why: one thread and one NDI receiver for each slot, for as long as the Tap runs. The thread runs also when the
-/// receiver is off, because it writes silence into the flow and a control tool must see the receiver.
+/// Why: one thread for each slot, for as long as the Tap runs. The thread runs also when the receiver is off, because
+/// it writes silence into the flow. The NDI receiver is there only when it is needed (`needs_receiver`).
 pub(crate) fn run(index: usize) {
     static STARTED: [Once; crate::SLOTS] = [Once::new(), Once::new(), Once::new(), Once::new()];
     STARTED[index].call_once(|| {
@@ -107,6 +107,14 @@ pub(crate) fn run(index: usize) {
 ///
 /// Why: the ring moves in small even steps on the clock; the NDI capture waits at most this long for a frame.
 const TICK_MILLISECONDS: u32 = 5;
+
+/// Tells if a slot needs an NDI receiver object: it takes a source, or a control tool can see it and give it one.
+///
+/// Why: a receiver that is off and that nobody can see still cost 5 % of one core and thousands of wakes each second,
+/// four times over (Ward-Beck-Audio-Tap#38). `can_advertise` is asked only when there is no source.
+fn needs_receiver(source: &str, can_advertise: impl FnOnce() -> bool) -> bool {
+    !source.is_empty() || can_advertise()
+}
 
 /// Runs receiver `index`: it connects to the NDI source and puts each audio frame into its buffer
 /// (fifo.rs). Each 5 milliseconds it writes the due samples from the buffer into the flow, on the TAI (International
@@ -154,6 +162,7 @@ fn worker(index: usize) {
                 connected.connect(&wanted);
             }
             joined = wanted;
+            tries = Instant::now() - Duration::from_secs(10);
             // The new source starts with an empty buffer and no slips.
             forget_source(&mut lock(state()).receivers[index]);
             fifo = Fifo::new(flow.channel_count, flow.sample_rate);
@@ -163,7 +172,14 @@ fn worker(index: usize) {
                 wbs_log::info("ndi", &format!("NDI RX {}: receiving NDI \"{joined}\" into {}", index + 1, receiver_flow_id(index + 1)));
             }
         }
-        if receiver.is_none() && tries.elapsed() >= Duration::from_secs(1) {
+        // Each second, and at once after a change: the receiver is made when it is needed and let go when it is not.
+        let due = tries.elapsed() >= Duration::from_secs(1);
+        if due && receiver.is_some() && !needs_receiver(&joined, ndi::can_advertise) {
+            tries = Instant::now();
+            receiver = None;
+            sent = None;
+        }
+        if receiver.is_none() && due && needs_receiver(&joined, ndi::can_advertise) {
             tries = Instant::now();
             let failure = match ndi::runtime() {
                 Err(load_error) => Some(load_error),
@@ -200,7 +216,8 @@ fn worker(index: usize) {
                 }
             },
             None => {
-                std::thread::sleep(Duration::from_millis(TICK_MILLISECONDS as u64));
+                // No receiver: only the flow's silence is due, at the pace of a resting mixer.
+                std::thread::sleep(wbs_rackio::pace::MIXER_REST);
                 None
             }
         };
@@ -276,6 +293,15 @@ mod tests {
         assert_eq!(audio_latency(sent, now, 40.0), Some(70.0));
         assert_eq!(audio_latency(ndi::TIMESTAMP_UNKNOWN, now, 40.0), None);
         assert_eq!(audio_latency(sent - 100_000_000, now, 40.0), None);
+    }
+
+    /// A slot with no source and no way for a control tool to give it one makes no receiver; a picked source or a
+    /// Discovery Server makes one. Why: Ward-Beck-Audio-Tap#38.
+    #[test]
+    fn a_receiver_is_made_only_when_needed() {
+        assert!(!needs_receiver("", || false));
+        assert!(needs_receiver("", || true), "a control tool can see it");
+        assert!(needs_receiver("ELSEWHERE (STUDIO A)", || panic!("not asked with a source")));
     }
 
     /// Checks that a source from a control tool turns RECEIVE on, a disconnect turns it off, and both clear the old
