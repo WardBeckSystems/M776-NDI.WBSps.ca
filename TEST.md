@@ -12,11 +12,25 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 
 | Check | What it checks |
 |---|---|
-| `cargo test -p wbs-ndi` | The sizes and offsets of the SDK's C structures. The planar read of each channel, and the level change (NDI 1.0 = MXL 0.1). A frame with a bad channel stride or a data pointer that is not aligned is refused. The slot numbers 1 … 4 of a POST. The devices list (4 transmitters, 4 receivers). The 4 parameters of each slot. The receive buffer: 5 ms frames whose network delay swings ±15 ms go into the ring without a gap or a slip; an underrun and an overrun each count one slip (`fifo.rs`). The tally: its JSON shape, PROGRAM of a TX sets `ndi/tx<n>/program` and `program/<flow>` (and both go off), a receiver is routed live only when a ROUTER output that is on reads it (`tally.rs`). The identity (`meta.rs`): the XML elements, an escaped name, the parse; a receiver takes our own transmitter by its IS-04 device id before its name (`plugin.rs`). The settings file: a save that stops halfway leaves the old `ndi.json` whole, and a file that cannot be read gives a reason for the log (`store.rs`). With the runtime in `~/NDI SDK for Linux`: a receiver of our own sender sends PROGRAM and the sender reads it (approx. 1 s); a receiver of our own sender gets its identity and its web control link (approx. 1 s). |
+| `cargo test -p wbs-ndi` | The sizes and offsets of the SDK's C structures. The planar read of each channel, and the level change (NDI 1.0 = MXL 0.1). A frame with a bad channel stride or a data pointer that is not aligned is refused. The slot numbers 1 … 4 of a POST. The devices list (4 transmitters, 4 receivers). The 4 parameters of each slot. The receive buffer: 5 ms frames whose network delay swings ±15 ms go into the ring without a gap or a slip; an underrun and an overrun each count one slip (`fifo.rs`). The tally: its JSON shape, PROGRAM of a TX sets `ndi/tx<n>/program` and `program/<flow>` (and both go off), a receiver is routed live only when a ROUTER output that is on reads it (`tally.rs`). The identity (`meta.rs`): the XML elements, an escaped name, the parse; a receiver takes our own transmitter by its IS-04 device id before its name (`plugin.rs`). The video (`video.rs`), against a mock gateway: the channel is made with SOURCE, new frames light the lamp, the video is delayed to the audio, VIDEO off disables the channel; the delay's steps; the gateway's address. The settings file: a save that stops halfway leaves the old `ndi.json` whole, and a file that cannot be read gives a reason for the log (`store.rs`). With the runtime in `~/NDI SDK for Linux`: a receiver of our own sender sends PROGRAM and the sender reads it (approx. 1 s); a receiver of our own sender gets its identity and its web control link (approx. 1 s). |
 | The XTM, headless, on MOIP → NDI | 8 modules, each with the number M776: 4 `.ndi-tx` and 4 `.ndi-rx` |
+| The same view with a mock `GET /api/ndi` (no Tap) | The video screens read `1080 LN`, `NO VIDEO`, `NO RECV` and `VID OFF`; one video lamp is lit; three VIDEO keys are pressed |
 | `GET /api/ndi` (only when the Tap answers) | The keys `runtime`, `sources`, `tx`, `rx` |
 
 These checks need no NDI runtime.
+
+### The video gateway
+
+With a running lm-mxl-ndi (channel mode, see [README.md](README.md#video)), the NDI runtime and an NDI source on the
+network, run this command in the Tap:
+
+```sh
+WBS_NDI_GATEWAY=http://127.0.0.1:8240 WBS_NDI_SOURCE="<MACHINE> (<NAME>)" cargo test -p wbs-ndi real_gateway -- --ignored --nocapture
+```
+
+It makes the gateway's input, waits for frames (the video lamp), and turns it off again. Last run: 2026-12-25 with
+lm-mxl-ndi 0.6.0, its `ndi-testsrc` at 1280×720 on the same machine: the lamp lit and the gateway took a 40 ms delay.
+The face was not tried against a running Tap, and the tally was not seen at an outside source.
 
 ## Test by hand
 

@@ -4,8 +4,8 @@
 //! Why a separate file: the file format is one job, apart from the API (Application Programming Interface, lib.rs). lib.rs calls `save` after each
 //! POST and `load` at start.
 //!
-//! The file holds only the settings: for each transmitter `enable`, `src` and `name`; for each receiver `enable`
-//! and `source`.
+//! The file holds only the settings: for each transmitter `enable`, `src` and `name`; for each receiver `enable`,
+//! `source` and `video`; and `video_gateway`, the address of the outside video gateway.
 //!
 //! A save never writes over ndi.json itself: it writes ndi.json.new in the same folder, then renames it over
 //! ndi.json. A Tap that stops in the middle of a save leaves the old ndi.json whole.
@@ -49,7 +49,8 @@ pub(crate) fn save() {
         let rack = lock(state());
         json!({
             "tx": rack.transmitters.iter().map(|transmitter| json!({"enable": transmitter.enable, "src": transmitter.flow, "name": transmitter.name})).collect::<Vec<_>>(),
-            "rx": rack.receivers.iter().map(|receiver| json!({"enable": receiver.enable, "source": receiver.source})).collect::<Vec<_>>(),
+            "rx": rack.receivers.iter().map(|receiver| json!({"enable": receiver.enable, "source": receiver.source, "video": receiver.video.enable})).collect::<Vec<_>>(),
+            "video_gateway": rack.video_gateway,
         })
     };
     let text = serde_json::to_string_pretty(&settings).unwrap_or_default();
@@ -94,6 +95,11 @@ pub(crate) fn load() {
     for (index, saved) in settings["rx"].as_array().into_iter().flatten().take(SLOTS).enumerate() {
         rack.receivers[index].enable = saved["enable"].as_bool().unwrap_or(false);
         rack.receivers[index].source = saved["source"].as_str().unwrap_or_default().to_string();
+        rack.receivers[index].video.enable = saved["video"].as_bool().unwrap_or(false);
+    }
+    // A file from before the video has no address: the default stays.
+    if let Some(address) = settings["video_gateway"].as_str().and_then(|address| crate::video::gateway_address(address).ok()) {
+        rack.video_gateway = address;
     }
 }
 

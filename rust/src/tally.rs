@@ -13,10 +13,12 @@
 //!   the only writer of program/… today.
 //! - Receive: `run` looks each 2 seconds for each receiver's flow (wbs-ndi-rx<n>) in the reads of a ROUTER output that is on
 //!   (the router plugin's devices, as GET /api/plugins lists them). Such a receiver is "routed live": it sends PROGRAM
-//!   upstream (receivers.rs). rx[n].tally in GET /api/ndi is what it sends. It never sends PREVIEW.
+//!   upstream (receivers.rs). A receiver with video (video.rs) is on PROGRAM or PREVIEW also when its video is: the
+//!   tally store holds program/<video flow> or preview/<video flow>, or the VISION MIXER has a source named
+//!   "NDI RX <n>" on a bus (vmix/src/<k>/program or /preview). rx[n].tally in GET /api/ndi is what it sends.
 
 use crate::ndi::Tally;
-use crate::{receiver_flow_id, state, SLOTS};
+use crate::{receiver_flow_id, receiver_label, state, SLOTS};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -81,6 +83,30 @@ pub(crate) fn routed_live(devices: &[(&str, wbs_plugin::Device)]) -> [bool; SLOT
     live
 }
 
+/// The most VISION MIXER sources that are searched for a receiver's name.
+const MIXER_SOURCES: usize = 64;
+
+/// Gives the tally of the video of receiver `number` (1 … 4), whose video flow is `flow` ("": none). `value` reads the
+/// Tap's tally store.
+///
+/// Why: WardBeckSystems/XTM.WBSps.ca#278. The source must see its tally also when only its picture is on air.
+pub(crate) fn video_tally(number: usize, flow: &str, value: impl Fn(&str) -> Option<Value>) -> Tally {
+    if flow.is_empty() {
+        return Tally::default();
+    }
+    let lit = |path: String| value(&path) == Some(Value::Bool(true));
+    let mut tally = Tally { on_program: lit(format!("program/{flow}")), on_preview: lit(format!("preview/{flow}")) };
+    let label = receiver_label(number);
+    for source in 1..=MIXER_SOURCES {
+        let named = value(&format!("vmix/src/{source}/name")).is_some_and(|name| name.as_str().is_some_and(|name| name.eq_ignore_ascii_case(&label)));
+        if named {
+            tally.on_program |= lit(format!("vmix/src/{source}/program"));
+            tally.on_preview |= lit(format!("vmix/src/{source}/preview"));
+        }
+    }
+    tally
+}
+
 /// The thread of the receivers' tallies: each 2 seconds, it sets rx[index].tally from `routed_live` (receivers.rs sends it).
 ///
 /// Why: a vision mixer or NDI Studio Monitor that sends to us shows its own tally when we put it on air. It asks the
@@ -99,9 +125,12 @@ pub(crate) fn run() {
         } else {
             [false; SLOTS]
         };
+        let flows: Vec<String> = lock(state()).receivers.iter().map(|receiver| if receiver.video.enable { receiver.video.flow.clone() } else { String::new() }).collect();
+        let pictures: Vec<Tally> = flows.iter().enumerate().map(|(index, flow)| video_tally(index + 1, flow, wbs_tally::value)).collect();
         let mut rack = lock(state());
         for (index, receiver) in rack.receivers.iter_mut().enumerate() {
-            receiver.tally = Tally { on_program: live[index] && on[index], on_preview: false };
+            let on_program = on[index] && (live[index] || pictures[index].on_program);
+            receiver.tally = Tally { on_program, on_preview: on[index] && !on_program && pictures[index].on_preview };
         }
     }).ok();
 }
@@ -137,6 +166,20 @@ mod tests {
             ("faders", device(true, &["wbs-ndi-rx1"])),
         ];
         assert_eq!(routed_live(&devices), [false, true, false, false]);
+    }
+
+    /// Checks that the video's tally comes from the video flow or from the mixer source with the receiver's name.
+    #[test]
+    fn a_picture_on_air_is_seen() {
+        let store = |path: &str| match path {
+            "preview/video-flow-2" => Some(json!(true)),
+            "vmix/src/7/name" => Some(json!("ndi rx 2")),
+            "vmix/src/7/program" => Some(json!(true)),
+            _ => None,
+        };
+        assert_eq!(video_tally(2, "video-flow-2", store), Tally { on_program: true, on_preview: true });
+        assert_eq!(video_tally(3, "video-flow-3", store), Tally::default());
+        assert_eq!(video_tally(2, "", store), Tally::default());
     }
 
     /// Checks that PROGRAM of a transmitter sets ndi/tx<n>/program and program/<its flow>, and that both go off.

@@ -14,7 +14,7 @@
 use crate::fifo::Fifo;
 use crate::{ndi, receiver_flow_id, receiver_label, state, store, ReceiverState};
 use std::sync::{Arc, Once};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
 use wbs_rackio::{lock, peaks, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
@@ -65,6 +65,7 @@ pub(crate) fn forget_source(receiver: &mut ReceiverState) {
     receiver.slips = 0;
     receiver.buffer_milliseconds = 0;
     receiver.sender = None;
+    receiver.audio_latency_milliseconds = None;
 }
 
 /// Takes the source that a control tool gave to the receiver ("": it took the source away): SOURCE and RECEIVE change
@@ -75,6 +76,20 @@ fn take_source(receiver: &mut ReceiverState, source: &str) {
     receiver.source = source.to_string();
     receiver.enable = !source.is_empty();
     forget_source(receiver);
+}
+
+/// Gives the time from the sender's `timestamp` until a frame that now waits `waiting_milliseconds` in the buffer is
+/// written, in milliseconds. None: the sender gives no timestamp, or its clock is too far from this one to mean a time.
+///
+/// Why: video.rs delays the video by the difference of this and the gateway's video time, both from the sender's
+/// timestamps.
+pub(crate) fn audio_latency(timestamp: i64, now: SystemTime, waiting_milliseconds: f64) -> Option<f64> {
+    if timestamp == ndi::TIMESTAMP_UNKNOWN {
+        return None;
+    }
+    let now = now.duration_since(UNIX_EPOCH).ok()?.as_nanos() as i64 / 100;
+    let latency = (now - timestamp) as f64 / 10_000.0 + waiting_milliseconds;
+    (0.0..2000.0).contains(&latency).then_some(latency)
 }
 
 /// Starts the thread of receiver `index` (0 … 3). A second call does nothing.
@@ -200,7 +215,12 @@ fn worker(index: usize) {
             fifo.push(&audio.channels[..channel_count]);
             let single_precision: Vec<Vec<f32>> =
                 audio.channels.iter().take(channel_count).map(|channel| channel.iter().map(|sample| *sample as f32).collect()).collect();
+            let waiting = fifo.sample_count() as f64 * 1000.0 / flow.sample_rate as f64;
             let mut rack = lock(state());
+            if let Some(measured) = audio_latency(audio.timestamp, SystemTime::now(), waiting) {
+                let smoothed = &mut rack.receivers[index].audio_latency_milliseconds;
+                *smoothed = Some(smoothed.map_or(measured, |before| before + (measured - before) / 64.0));
+            }
             peaks(&single_precision, &mut rack.receivers[index].peak);
             rack.receivers[index].last = Some(Instant::now());
             quiet = Instant::now();
@@ -246,6 +266,17 @@ fn worker(index: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checks the audio time: the age of the timestamp plus the buffer; no value without a timestamp or for a clock that
+    /// is far off.
+    #[test]
+    fn the_audio_time_is_counted_from_the_senders_timestamp() {
+        let now = UNIX_EPOCH + Duration::from_secs(1000);
+        let sent = 1000 * 10_000_000 - 300_000;
+        assert_eq!(audio_latency(sent, now, 40.0), Some(70.0));
+        assert_eq!(audio_latency(ndi::TIMESTAMP_UNKNOWN, now, 40.0), None);
+        assert_eq!(audio_latency(sent - 100_000_000, now, 40.0), None);
+    }
 
     /// Checks that a source from a control tool turns RECEIVE on, a disconnect turns it off, and both clear the old
     /// source's identity (NDI.WBSps.ca#8).

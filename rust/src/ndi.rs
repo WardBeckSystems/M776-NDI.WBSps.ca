@@ -439,11 +439,17 @@ unsafe impl Send for Receiver {}
 #[derive(Debug)]
 pub struct Lost;
 
+/// The timestamp of a frame whose sender gives none (NDIlib_recv_timestamp_undefined).
+pub const TIMESTAMP_UNKNOWN: i64 = i64::MAX;
+
 /// One captured audio frame: the rate in hertz and the planar channels at MXL level.
 ///
 /// Why: receivers.rs writes these channels into the MXL flow as they are.
 pub struct Audio {
     pub rate: u32,
+    /// When the sender gave the frame to its SDK (Software Development Kit), in steps of 100 nanoseconds since 1970
+    /// UTC (Coordinated Universal Time). `TIMESTAMP_UNKNOWN`: the sender gives none.
+    pub timestamp: i64,
     pub channels: Vec<Vec<f64>>,
 }
 
@@ -608,7 +614,7 @@ unsafe fn planar(frame: &AudioFrameV3) -> Option<Audio> {
             std::slice::from_raw_parts(row, sample_count).iter().map(|sample| (*sample * NDI_TO_MXL) as f64).collect()
         })
         .collect();
-    Some(Audio { rate: frame.sample_rate.max(1) as u32, channels })
+    Some(Audio { rate: frame.sample_rate.max(1) as u32, timestamp: frame.timestamp, channels })
 }
 
 /// An audio sender, seen on the network as "<THIS MACHINE> (<name>)".

@@ -26,15 +26,21 @@ export interface NdiReceiver {
   connections: number; age_s: number; receiving: boolean; dbfs: number[]; error: string;
   /** The slips since RECEIVE: the buffer went empty or too full, or the writer went back to "now" (NDI#2). */
   slips: number;
+  /** The video of SOURCE, taken by the outside gateway (WardBeckSystems/XTM.WBSps.ca#278). A Tap from before it gives none. */
+  video?: NdiVideo;
   /** The audio in the receiver's buffer, in milliseconds (20 … 140; it changes all the time). */
   buffer_ms: number;
 }
+/** One receiver's video, as GET /api/ndi gives it in `.rx[n].video`. Why: the face draws the VIDEO key, lamp and screen. */
+export interface NdiVideo { enable: boolean; present: boolean; flow: string; width: number; height: number; delay_milliseconds: number; error: string }
 /** One NDI source that the finder hears. Why: the SOURCE list shows these. */
 export interface NdiSource { name: string; url: string }
 /** The whole reply of GET /api/ndi. Why: the face reads all its values from this one object. */
 export interface Ndi {
   runtime: { loaded: boolean; version: string; path: string; error: string };
   sources: NdiSource[]; tx: NdiTransmitter[]; rx: NdiReceiver[]; refused: string | null;
+  /** The outside video gateway: its address ("": none) and why it does not answer ("": it does). */
+  video_gateway?: { url: string; error: string };
 }
 
 /** The number of transmitters, and of receivers. Why: it must agree with SLOTS in rust/src/lib.rs. */
@@ -103,10 +109,15 @@ class NdiState {
    *
    * Why: the user sees the key change without a wait. The reply, then a poll, give the Tap's true state.
    */
-  set(change: { tx?: Partial<NdiTransmitter> & { n: number }; rx?: Partial<NdiReceiver> & { n: number } }): void {
+  set(change: { tx?: Partial<NdiTransmitter> & { n: number }; rx?: Partial<Omit<NdiReceiver, 'video'>> & { n: number; video?: boolean }; video_gateway?: string }): void {
     if (!this.online) return;
     if (change.tx) Object.assign(this.rack.tx[change.tx.n - 1]!, change.tx);
-    if (change.rx) Object.assign(this.rack.rx[change.rx.n - 1]!, change.rx);
+    if (change.rx) {
+      const { video, ...settings } = change.rx;
+      const receiver = this.rack.rx[settings.n - 1]!;
+      Object.assign(receiver, settings);
+      if (video !== undefined && receiver.video) receiver.video.enable = video;
+    }
     this.shape = '';
     this.emit();
     void fetch(`${DAEMON}/api/ndi`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) })

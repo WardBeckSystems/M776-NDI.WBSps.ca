@@ -16,6 +16,9 @@
  * NDI IN (a receiver):
  * - SOURCE: the NDI source that it takes. Click it to see each source that the finder hears.
  * - RECEIVE: on = it joins the source (audio only). The lamp is green while audio comes.
+ * - VIDEO: on = an outside gateway takes the video of the same source into an MXL video flow while RECEIVE is on
+ *   (WardBeckSystems/XTM.WBSps.ca#278). The video lamp is green while pictures come. The screen below shows the height
+ *   of the picture, or why there is none; click it to type the gateway's address.
  * - OUT: its MXL flow, wbs-ndi-rx<n>, for the router and the receivers. The flow is always there (silence until
  *   audio comes). Below it, "<n> SLIP" in red when the receiver slipped (only when n > 0).
  *
@@ -91,6 +94,26 @@ function slipHtml(receiver: NdiReceiver): string {
 }
 
 /**
+ * Gives the VIDEO group of a receiver: the video lamp, the VIDEO key and the gateway's screen. Nothing for a Tap from
+ * before the video.
+ *
+ * Why: the video is taken by an outside gateway, and the face controls it.
+ */
+function videoHtml(receiver: NdiReceiver): string {
+  const video = receiver.video;
+  if (!video) return '';
+  const gateway = ndi.rack.video_gateway ?? { url: '', error: '' };
+  const state = !video.enable ? 'VID OFF' : video.present ? `${video.height} LN` : gateway.error ? 'NO GTWY' : !receiver.enable ? 'NO RECV' : 'NO VIDEO';
+  const lampTitle = !video.enable ? 'no video' : video.present ? `video ${video.width}×${video.height} into the MXL flow ${video.flow}, delayed ${video.delay_milliseconds} ms` : video.error || 'no picture from the source';
+  const tip = `${gateway.error || (gateway.url ? `video gateway ${gateway.url}` : 'no video gateway')}: click to type its address`;
+  return `<div class="wbs-mod-grp">
+      <div class="ndi-row"><i class="ndi-lamp ndi-video-lamp${video.present ? ' lit' : video.enable && video.error ? ' bad' : ''}" title="${escape(lampTitle)}"></i>
+        <button type="button" class="wbs-key${video.enable ? ' active' : ''}" data-ndi-video aria-pressed="${video.enable}" title="${escape(video.enable ? 'Video on: press to stop the video' : 'Take the video of the source too, through the video gateway')}">VIDEO</button></div>
+      <span class="ndi-screen" data-ndi-gateway role="button" tabindex="0" title="${escape(tip)}">${dotName(state, COLUMNS, '', video.present ? 'green' : 'red')}</span>
+    </div>`;
+}
+
+/**
  * Gives the HTML of one NDI IN module.
  *
  * Why: the face draws the rack again from the state at each change. Without a Tap, the module is idle (NO TAP).
@@ -109,6 +132,7 @@ function receiverHtml(receiver: NdiReceiver): string {
       <div class="ndi-row"><i class="ndi-lamp${receiver.receiving ? ' lit' : receiver.enable && receiver.error ? ' bad' : ''}" title="${escape(lampTitle)}"></i>
         <button type="button" class="wbs-key${receiver.enable ? ' active' : ''}" data-ndi-receive aria-pressed="${receiver.enable}"${runtimeLoaded ? '' : ' disabled'} title="${escape(receiver.enable ? 'Receiving: press to let the source go' : 'Join the source (audio only)')}">RECEIVE</button></div>
     </div>
+    ${on ? videoHtml(receiver) : ''}
     <div class="wbs-mod-grp ndi-meter${idle}">${bars(`rx${receiver.n}`, receiver.channels)}</div>
     <div class="wbs-mod-grp${idle}" data-title="OUT" title="${escape(`${receiver.flow}: the MXL flow it writes, for the router and the receivers`)}">${dotName(receiver.label, COLUMNS, '', receiver.receiving ? 'green' : 'red')}${slipHtml(receiver)}</div>
     ${runtimeLoaded || !on ? '' : '<div class="wbs-mod-grp ndi-alarm"></div>'}
@@ -165,7 +189,7 @@ export class NdiView {
   }
 
   /**
-   * Handles a click (or Enter / Space) on a module: SEND, RECEIVE, NAME, INPUT or SOURCE.
+   * Handles a click (or Enter / Space) on a module: SEND, RECEIVE, VIDEO, NAME, INPUT, SOURCE or the gateway's screen.
    *
    * Why: one listener on the rack serves all modules, also after each new drawing.
    */
@@ -191,6 +215,11 @@ export class NdiView {
     }
     const number = +receiverElement!.dataset.ndiRx!, receiver = ndi.rack.rx[number - 1]!;
     if (target.closest('[data-ndi-receive]')) { ndi.set({ rx: { n: number, enable: !receiver.enable } }); return; }
+    if (target.closest('[data-ndi-video]')) { ndi.set({ rx: { n: number, video: !receiver.video?.enable } }); return; }
+    if (target.closest('[data-ndi-gateway]')) {
+      openDotKeyboard({ title: 'VIDEO GATEWAY ADDRESS', value: ndi.rack.video_gateway?.url ?? '', max: 64, anyCase: true, done: (address) => ndi.set({ video_gateway: address }) });
+      return;
+    }
     const sourceScreen = target.closest<HTMLElement>('[data-ndi-source]');
     if (sourceScreen) {
       clickEvent.preventDefault();
@@ -221,6 +250,8 @@ export class NdiView {
       const number = +receiverElement.dataset.ndiRx!, receiver = ndi.rack.rx[number - 1]!, index = number - 1;
       const module = `NDI IN ${number}`, does = `An NDI source into the MXL pool as ${receiver.flow}`;
       if (control.dataset?.ndiReceive !== undefined) return { module, does, control: 'RECEIVE', value: String(receiver.enable), range: 'true | false', method: 'POST', path: '/api/ndi', body: { rx: { n: number, enable: !receiver.enable } }, read: `/api/ndi → .rx[${index}].enable` };
+      if (control.dataset?.ndiVideo !== undefined) return { module, does, control: 'VIDEO', value: String(receiver.video?.enable), range: 'true | false', method: 'POST', path: '/api/ndi', body: { rx: { n: number, video: !receiver.video?.enable } }, read: `/api/ndi → .rx[${index}].video` };
+      if (control.dataset?.ndiGateway !== undefined) return { module, does, control: 'VIDEO GATEWAY', value: ndi.rack.video_gateway?.url || 'none', range: 'an http:// address; "" none (all receivers)', method: 'POST', path: '/api/ndi', body: { video_gateway: ndi.rack.video_gateway?.url ?? '' }, read: '/api/ndi → .video_gateway' };
       if (control.dataset?.ndiSource !== undefined) return { module, does, control: 'SOURCE', value: receiver.source || 'nothing', range: 'an NDI source name (.sources)', method: 'POST', path: '/api/ndi', body: { rx: { n: number, source: receiver.source || '<NDI source>' } }, read: `/api/ndi → .rx[${index}].source` };
     }
     return null;

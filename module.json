@@ -32,7 +32,9 @@
       "guide": [
         "PICK the NDI source at SOURCE. RECEIVE lights.",
         "WATCH the lamp. Green means audio comes.",
-        "WATCH OUT turn green. Its flow has sound."
+        "WATCH OUT turn green. Its flow has sound.",
+        "PUSH VIDEO for its picture too.",
+        "WATCH the video lamp turn green."
       ]
     }
   ]

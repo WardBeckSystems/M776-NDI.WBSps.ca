@@ -13,6 +13,7 @@
 //! - receivers.rs: the receivers (on the face `NDI RX 1 … 4`); fifo.rs: a receiver's buffer, which takes the network's jitter.
 //! - store.rs: the settings in ndi.json.
 //! - ndi.rs: the binding to the NDI runtime; retry.rs: its load, which tries again after a failure.
+//! - video.rs: the video of the receivers, taken by an outside gateway that this rack controls.
 //! - meta.rs: the identity metadata of each sender (IS-04 device id, web control link) and its parse.
 //! - tally.rs: the NDI tallies: `tx[n].tally`, the IS-07 tallies ndi/tx<n>/program and /preview, program/<flow>, and
 //!   the tally that each receiver sends upstream while its flow is routed live.
@@ -24,7 +25,8 @@
 //!   no transmitter.
 //! - `NDI RX 1 … 4`: each receiver takes one NDI source (audio only, it never asks for video). It writes the audio
 //!   into the MXL pool as `wbs-ndi-rx<n>` (`"NDI RX n"`), as wide as the source and at its rate. The flow is always
-//!   there (silence while no audio comes), so that the router and the receivers can patch it.
+//!   there (silence while no audio comes), so that the router and the receivers can patch it. With VIDEO on, an
+//!   outside gateway takes the video of the same source into its own MXL video flow (video.rs).
 //!
 //! API:
 //! - GET  /api/ndi: `{runtime: {loaded, version, path, error}, sources: [{name, url}], tx: [...], rx: [...], refused}`
@@ -32,7 +34,10 @@
 //!   up; `rx[n].sender {device_id, tx}`: the Ward-Beck identity of the source, null for a sender of another maker;
 //!   `rx[n].advertised`: NDI control tools can see and connect the receiver)
 //! - POST /api/ndi: {"tx": {"n": 1, "enable": true, "src": "<flow id>", "name": "WBS NDI 1"}}
-//! - POST /api/ndi: {"rx": {"n": 1, "enable": true, "source": "<NDI source name>"}}
+//! - POST /api/ndi: {"rx": {"n": 1, "enable": true, "source": "<NDI source name>", "video": true}}
+//! - POST /api/ndi: {"video_gateway": "http://127.0.0.1:8240"} ("": no gateway). GET gives it as
+//!   `video_gateway {url, error}`, and each receiver's video as `rx[n].video {enable, present, flow, width, height,
+//!   delay_milliseconds, error}`.
 //!
 //! The Tap keeps the settings in ndi.json beside the log.
 
@@ -45,6 +50,7 @@ mod receivers;
 mod store;
 mod tally;
 mod transmitters;
+mod video;
 pub use plugin::plug;
 
 use serde_json::{json, Map, Value};
@@ -128,6 +134,11 @@ struct ReceiverState {
     sender: Option<meta::SenderId>,
     /// The receiver is listed on the NDI Discovery Server, where control tools can connect it.
     advertised: bool,
+    /// The time from the sender's timestamp until the audio is written, smoothed (None: not measured). video.rs
+    /// aligns the video with it.
+    audio_latency_milliseconds: Option<f64>,
+    /// The video of the source, taken by the outside gateway (video.rs).
+    video: video::Video,
 }
 
 /// The whole rack: the transmitters, the receivers and the NDI sources that the finder hears.
@@ -138,6 +149,9 @@ struct State {
     receivers: Vec<ReceiverState>,
     /// (name, address) of each NDI source, sorted by name.
     sources: Vec<(String, String)>,
+    /// The address of the outside video gateway ("": none) and why the last pass to it failed ("": it did not).
+    video_gateway: String,
+    video_gateway_error: String,
 }
 
 /// Gives the rack's state. The first call makes it.
@@ -150,6 +164,8 @@ fn state() -> &'static Mutex<State> {
             transmitters: (1..=SLOTS).map(|number| TransmitterState { name: default_transmitter_name(number), ..Default::default() }).collect(),
             receivers: (1..=SLOTS).map(|_| ReceiverState::default()).collect(),
             sources: Vec::new(),
+            video_gateway: video::DEFAULT_GATEWAY.to_string(),
+            video_gateway_error: String::new(),
         })
     })
 }
@@ -191,11 +207,12 @@ pub fn status() -> Value {
             "label": receiver_label(index + 1), "channels": receiver.channels, "rate": receiver.rate, "connections": receiver.connections, "age_s": age,
             "slips": receiver.slips, "buffer_ms": receiver.buffer_milliseconds, "receiving": receiver.enable && (0.0..1.0).contains(&age), "dbfs": decibels_full_scale(&receiver.peak), "error": receiver.error, "tally": tally::json(receiver.tally),
             "advertised": receiver.advertised,
+            "video": receiver.video.json(),
             "sender": receiver.sender.as_ref().map(|sender| json!({"device_id": sender.device_id, "tx": sender.transmitter})),
         })
     }).collect();
     let sources: Vec<Value> = rack.sources.iter().map(|(name, address)| json!({"name": name, "url": address})).collect();
-    json!({"runtime": runtime(), "sources": sources, "tx": transmitters, "rx": receivers, "refused": refused})
+    json!({"runtime": runtime(), "sources": sources, "tx": transmitters, "rx": receivers, "refused": refused, "video_gateway": {"url": rack.video_gateway, "error": rack.video_gateway_error}})
 }
 
 /// Gives each transmitter and each receiver as a device (for GET /api/plugins).
@@ -247,6 +264,10 @@ pub fn would_start(body: &Map<String, Value>) -> bool {
 /// receiver's source in receivers.rs). It starts a transmitter's thread again only when a setting that the thread
 /// uses changes.
 pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
+    if let Some(value) = body.get("video_gateway") {
+        let address = video::gateway_address(value.as_str().ok_or("video_gateway must be text")?)?;
+        lock(state()).video_gateway = address;
+    }
     if let Some(settings) = body.get("tx").and_then(Value::as_object) {
         let index = slot(settings)?;
         if let Some(receiver_flow) = settings.get("src").and_then(Value::as_str).and_then(|flow| feeds_back(index, flow)) {
@@ -295,6 +316,9 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
                 receiver.source = source;
                 receivers::forget_source(receiver);
             }
+        }
+        if let Some(value) = settings.get("video") {
+            receiver.video.enable = value.as_bool().ok_or("video must be true or false")?;
         }
     }
     store::save();
@@ -353,6 +377,7 @@ pub fn start() {
     run_finder();
     tally::publish_all();
     tally::run();
+    video::run();
     for index in 0..SLOTS {
         transmitters::run(index);
         receivers::run(index);

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 libloading.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-mxl.workspace = true
@@ -17,6 +18,9 @@ wbs-plugin.workspace = true
 wbs-rackio.workspace = true
 wbs-sdp.workspace = true
 wbs-tally.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

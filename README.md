@@ -17,7 +17,7 @@ runtime.
 | Module | What it does |
 |---|---|
 | **M776 NDI OUT 1 … 4** | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
-| **M776 NDI IN 1 … 4** | Joins one NDI source (audio only: it asks for no video). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
+| **M776 NDI IN 1 … 4** | Joins one NDI source (audio only: it asks for no video; see [Video](#video)). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
 
 ## Front
 
@@ -78,7 +78,30 @@ NDI IN (a receiver):
 | SOURCE | The NDI source that it takes. Click it to see each source that the finder hears. A source that is not heard shows `(NOT HEARD)`. A pick turns RECEIVE on; `NO SOURCE` turns it off. |
 | RECEIVE | Joins the source and lets it go. The lamp is green while audio comes (a frame in the last 1 s) and red on an error. |
 | OUT | The MXL flow that it writes (`NDI RX <n>`, id `wbs-ndi-rx<n>`). Green while audio comes. Below it, `<n> SLIP` in red after a slip (only when there was one). |
+| VIDEO | Takes the video of SOURCE into MXL through the [video gateway](#video). Its lamp is green while pictures come (a new frame in the last 1 s) and red on an error. |
+| Video screen | `<n> LN` (the height of the picture), `VID OFF`, `NO VIDEO`, `NO RECV` (RECEIVE is off) or `NO GTWY` (no gateway answers). Click it to type the gateway's address. |
 | Meter | One micro POD-22 bar for each channel (max. 8), in pairs. |
+
+## Video
+
+The M776 itself receives audio only. The video of a source is taken by an outside program, the **video gateway**:
+[lm-mxl-ndi](https://github.com/livemotionch/mxl-ndi) (MIT), which writes a `video/v210` flow into the MXL domain.
+The Tap only controls it over HTTP; none of its code is in the Tap. It is not part of the Tap's installer.
+
+1. Build and start lm-mxl-ndi as its read-me says, with `NDI_CHANNELS_JSON='[]'` (channel mode, so that the Tap can
+   make the inputs) and `WEB_PORT=8240` (its default, 8210, is the port of the X763 intercom bridge).
+2. On NDI IN, pick SOURCE and push VIDEO. The Tap makes the gateway's input `wbs-ndi-rx<n>` (`NDI RX <n>`).
+
+| Function | What happens |
+|---|---|
+| Pick | While VIDEO and RECEIVE are on, the gateway takes the same source as the audio. Else its input is off (black), so a patched video flow stays. |
+| Video lamp | Lit while the gateway's count of frames from the source went up in the last second. |
+| Alignment | The audio stays as it is. Both paths are timed from the sender's timestamps; when the audio path is slower, the gateway delays the video by the difference (20 ms steps, at most 1000 ms, at most one change each 10 s). |
+| Tally | The receiver sends PROGRAM or PREVIEW to the source also for its picture: the tally store holds `program/<video flow>` or `preview/<video flow>`, or the VISION MIXER has a source named `NDI RX <n>` on that bus. |
+
+`GET /api/ndi` gives `rx[n].video {enable, present, flow, width, height, delay_milliseconds, error}` and
+`video_gateway {url, error}`. `POST /api/ndi` takes `{"rx": {"n": 1, "video": true}}` and
+`{"video_gateway": "http://127.0.0.1:8240"}`. The address is kept in `ndi.json`.
 
 ### NDI control tools
 
@@ -484,6 +507,7 @@ MOIP (`7D 00 00 10 01`).
 | `rust/src/lib.rs` | The bucket's state, `GET`/`POST /api/ndi`, the devices list, the finder and the start |
 | `rust/src/transmitters.rs` | The transmitter threads: an MXL flow out as an NDI source |
 | `rust/src/receivers.rs` | The receiver threads: an NDI source into the MXL flow `wbs-ndi-rx<n>` |
+| `rust/src/video.rs` | The control of the outside video gateway: the video of each receiver, its lamp and its delay |
 | `rust/src/store.rs` | The settings in `ndi.json` |
 | `rust/src/ndi.rs` | The binding to the NDI runtime (the SDK's C structures, checked by a test), the tally and the metadata calls |
 | `rust/src/meta.rs` | Each sender's identity metadata (IS-04 device id, web control link) and its parse |
