@@ -16,7 +16,7 @@ use crate::{ndi, receiver_flow_id, receiver_label, state, store, ReceiverState};
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
-use wbs_rackio::{lock, peaks, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{lock, peaks_at_rate, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 /// Gives the MXL flow of receiver `index` (0 … 3) at `channel_count` channels and `rate` hertz. It makes a new flow
 /// when the width or the rate changes, and closes the old flow.
@@ -221,7 +221,7 @@ fn worker(index: usize) {
                 let smoothed = &mut rack.receivers[index].audio_latency_milliseconds;
                 *smoothed = Some(smoothed.map_or(measured, |before| before + (measured - before) / 64.0));
             }
-            peaks(&single_precision, &mut rack.receivers[index].peak);
+            peaks_at_rate(&single_precision, &mut rack.receivers[index].peak, audio.rate);
             rack.receivers[index].last = Some(Instant::now());
             quiet = Instant::now();
         } else if quiet.elapsed() >= Duration::from_millis(20) {

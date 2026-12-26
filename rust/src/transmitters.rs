@@ -10,7 +10,7 @@ use crate::{ndi, state, tally};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS};
+use wbs_rackio::{lock, peaks_at_rate, Reader, MAX_BLOCK, MAX_CHANNELS};
 
 /// Stops the thread of transmitter `index` (0 … 3) and starts a new one when the transmitter is on and has an input.
 ///
@@ -139,7 +139,7 @@ fn worker(index: usize, stop: &AtomicBool) {
         cursor = (cursor + available) % ring_length;
         if let Some(made) = &sender {
             made.send(input.rate(), &block);
-            peaks(&block, &mut lock(state()).transmitters[index].peak);
+            peaks_at_rate(&block, &mut lock(state()).transmitters[index].peak, input.rate());
         }
     }
 }
