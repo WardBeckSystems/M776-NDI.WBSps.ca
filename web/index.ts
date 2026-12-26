@@ -32,10 +32,8 @@ import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
 import { racks } from '../../src/audio/engine/racks';
 import { Pod22Rack8 } from '../../src/meters/pod22';
 import { ndi, type NdiTransmitter, type NdiReceiver } from './ndi';
+import { escapeMarkup } from '../../src/core/escape-markup';
 
-/** Escapes text for HTML (HyperText Markup Language). Why: names and sources come from the network and go into innerHTML. */
-const escape = (value: unknown): string =>
-  String(value ?? '').replace(/[&<>"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]!));
 /** The width of each dot-matrix screen, in characters. Why: all screens on the module have the same width. */
 const COLUMNS = 8;
 /** Gives a name on two rows of a dot-matrix screen. Why: NDI names are long, and one row of 8 is too short. */
@@ -48,12 +46,12 @@ const two = (text: string, colour: 'yellow' | 'green' | 'red'): string =>
  */
 const bars = (id: string, channels: number): string => {
   const barCount = Math.max(1, Math.min(8, channels || 2));
-  return `<div class="rc-tx-bars ndi-bars" data-ndi-bars="${escape(id)}">${Array.from({ length: Math.ceil(barCount / 2) }, (_, pair) =>
+  return `<div class="rc-tx-bars ndi-bars" data-ndi-bars="${escapeMarkup(id)}">${Array.from({ length: Math.ceil(barCount / 2) }, (_, pair) =>
     `<span class="rc-tx-pair">${[2 * pair, 2 * pair + 1].filter((channel) => channel < barCount).map((channel) => `<div class="rc-tx-bar" data-meter-ch="${channel}"></div>`).join('')}</span>`).join('')}</div>`;
 };
 
 /**
- * Gives the HTML of one NDI OUT module.
+ * Gives the HTML (HyperText Markup Language) of one NDI OUT module.
  *
  * Why: the face draws the rack again from the state at each change. Without a Tap, the module is idle (NO TAP).
  */
@@ -65,14 +63,14 @@ function transmitterHtml(transmitter: NdiTransmitter): string {
   return `<section class="wbs-mod ir-mod ndi-mod ndi-tx" data-ndi-tx="${transmitter.n}" aria-label="NDI transmitter ${transmitter.n}">
     <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M776</span></div>
     <div class="wbs-mod-grp${idle}" data-title="NAME">
-      <span class="ndi-screen" data-ndi-name role="button" tabindex="0" title="${escape(`${transmitter.name}: its name on the network, click to type`)}">${two(transmitter.name, 'yellow')}</span>
+      <span class="ndi-screen" data-ndi-name role="button" tabindex="0" title="${escapeMarkup(`${transmitter.name}: its name on the network, click to type`)}">${two(transmitter.name, 'yellow')}</span>
     </div>
     <div class="wbs-mod-grp${idle}" data-title="INPUT">
-      <span class="ndi-screen" data-ndi-src role="button" tabindex="0" title="${escape(transmitter.src ? `${transmitter.src_label || transmitter.src} (${transmitter.src}): click to pick the flow to send` : 'Pick the MXL flow to send')}">${two(inName, transmitter.sending ? 'green' : 'red')}</span>
+      <span class="ndi-screen" data-ndi-src role="button" tabindex="0" title="${escapeMarkup(transmitter.src ? `${transmitter.src_label || transmitter.src} (${transmitter.src}): click to pick the flow to send` : 'Pick the MXL flow to send')}">${two(inName, transmitter.sending ? 'green' : 'red')}</span>
     </div>
     <div class="wbs-mod-grp${idle}">
-      <div class="ndi-row"><i class="ndi-lamp${transmitter.sending ? ' lit' : transmitter.enable && transmitter.error ? ' bad' : ''}" title="${escape(lampTitle)}"></i>
-        <button type="button" class="wbs-key${transmitter.enable ? ' active' : ''}" data-ndi-send aria-pressed="${transmitter.enable}"${runtimeLoaded ? '' : ' disabled'} title="${escape(transmitter.enable ? 'Sending as an NDI source: press to stop' : 'Send the input as an NDI audio source')}">SEND</button></div>
+      <div class="ndi-row"><i class="ndi-lamp${transmitter.sending ? ' lit' : transmitter.enable && transmitter.error ? ' bad' : ''}" title="${escapeMarkup(lampTitle)}"></i>
+        <button type="button" class="wbs-key${transmitter.enable ? ' active' : ''}" data-ndi-send aria-pressed="${transmitter.enable}"${runtimeLoaded ? '' : ' disabled'} title="${escapeMarkup(transmitter.enable ? 'Sending as an NDI source: press to stop' : 'Send the input as an NDI audio source')}">SEND</button></div>
     </div>
     <div class="wbs-mod-grp ndi-meter${idle}">${bars(`tx${transmitter.n}`, transmitter.channels)}</div>
     <div class="wbs-mod-grp${idle}" data-title="TAKEN BY" title="NDI receivers taking it">${dotName(transmitter.sending ? `${transmitter.connections} RX` : 'OFF', COLUMNS, '', transmitter.sending && transmitter.connections ? 'green' : 'red')}</div>
@@ -90,7 +88,7 @@ function transmitterHtml(transmitter: NdiTransmitter): string {
 function slipHtml(receiver: NdiReceiver): string {
   if (!(receiver.slips > 0)) return '';
   const tip = `${receiver.slips} slips since RECEIVE: the buffer (${receiver.buffer_ms} ms) went empty or too full, or the writer went back to the clock`;
-  return `<span class="ndi-slips" title="${escape(tip)}">${dotName(`${receiver.slips} SLIP`, COLUMNS, '', 'red')}</span>`;
+  return `<span class="ndi-slips" title="${escapeMarkup(tip)}">${dotName(`${receiver.slips} SLIP`, COLUMNS, '', 'red')}</span>`;
 }
 
 /**
@@ -107,9 +105,9 @@ function videoHtml(receiver: NdiReceiver): string {
   const lampTitle = !video.enable ? 'no video' : video.present ? `video ${video.width}×${video.height} into the MXL flow ${video.flow}, delayed ${video.delay_milliseconds} ms` : video.error || 'no picture from the source';
   const tip = `${gateway.error || (gateway.url ? `video gateway ${gateway.url}` : 'no video gateway')}: click to type its address`;
   return `<div class="wbs-mod-grp">
-      <div class="ndi-row"><i class="ndi-lamp ndi-video-lamp${video.present ? ' lit' : video.enable && video.error ? ' bad' : ''}" title="${escape(lampTitle)}"></i>
-        <button type="button" class="wbs-key${video.enable ? ' active' : ''}" data-ndi-video aria-pressed="${video.enable}" title="${escape(video.enable ? 'Video on: press to stop the video' : 'Take the video of the source too, through the video gateway')}">VIDEO</button></div>
-      <span class="ndi-screen" data-ndi-gateway role="button" tabindex="0" title="${escape(tip)}">${dotName(state, COLUMNS, '', video.present ? 'green' : 'red')}</span>
+      <div class="ndi-row"><i class="ndi-lamp ndi-video-lamp${video.present ? ' lit' : video.enable && video.error ? ' bad' : ''}" title="${escapeMarkup(lampTitle)}"></i>
+        <button type="button" class="wbs-key${video.enable ? ' active' : ''}" data-ndi-video aria-pressed="${video.enable}" title="${escapeMarkup(video.enable ? 'Video on: press to stop the video' : 'Take the video of the source too, through the video gateway')}">VIDEO</button></div>
+      <span class="ndi-screen" data-ndi-gateway role="button" tabindex="0" title="${escapeMarkup(tip)}">${dotName(state, COLUMNS, '', video.present ? 'green' : 'red')}</span>
     </div>`;
 }
 
@@ -126,15 +124,15 @@ function receiverHtml(receiver: NdiReceiver): string {
   return `<section class="wbs-mod ir-mod ndi-mod ndi-rx" data-ndi-rx="${receiver.n}" aria-label="NDI receiver ${receiver.n}">
     <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M776</span></div>
     <div class="wbs-mod-grp${idle}" data-title="SOURCE">
-      <span class="ndi-screen" data-ndi-source role="button" tabindex="0" title="${escape(`${sourceName}: click to pick an NDI source`)}">${two(sourceName, receiver.receiving ? 'green' : 'red')}</span>
+      <span class="ndi-screen" data-ndi-source role="button" tabindex="0" title="${escapeMarkup(`${sourceName}: click to pick an NDI source`)}">${two(sourceName, receiver.receiving ? 'green' : 'red')}</span>
     </div>
     <div class="wbs-mod-grp${idle}">
-      <div class="ndi-row"><i class="ndi-lamp${receiver.receiving ? ' lit' : receiver.enable && receiver.error ? ' bad' : ''}" title="${escape(lampTitle)}"></i>
-        <button type="button" class="wbs-key${receiver.enable ? ' active' : ''}" data-ndi-receive aria-pressed="${receiver.enable}"${runtimeLoaded ? '' : ' disabled'} title="${escape(receiver.enable ? 'Receiving: press to let the source go' : 'Join the source (audio only)')}">RECEIVE</button></div>
+      <div class="ndi-row"><i class="ndi-lamp${receiver.receiving ? ' lit' : receiver.enable && receiver.error ? ' bad' : ''}" title="${escapeMarkup(lampTitle)}"></i>
+        <button type="button" class="wbs-key${receiver.enable ? ' active' : ''}" data-ndi-receive aria-pressed="${receiver.enable}"${runtimeLoaded ? '' : ' disabled'} title="${escapeMarkup(receiver.enable ? 'Receiving: press to let the source go' : 'Join the source (audio only)')}">RECEIVE</button></div>
     </div>
     ${on ? videoHtml(receiver) : ''}
     <div class="wbs-mod-grp ndi-meter${idle}">${bars(`rx${receiver.n}`, receiver.channels)}</div>
-    <div class="wbs-mod-grp${idle}" data-title="OUT" title="${escape(`${receiver.flow}: the MXL flow it writes, for the router and the receivers`)}">${dotName(receiver.label, COLUMNS, '', receiver.receiving ? 'green' : 'red')}${slipHtml(receiver)}</div>
+    <div class="wbs-mod-grp${idle}" data-title="OUT" title="${escapeMarkup(`${receiver.flow}: the MXL flow it writes, for the router and the receivers`)}">${dotName(receiver.label, COLUMNS, '', receiver.receiving ? 'green' : 'red')}${slipHtml(receiver)}</div>
     ${runtimeLoaded || !on ? '' : '<div class="wbs-mod-grp ndi-alarm"></div>'}
     <div class="wbs-mod-does">NDI IN ${receiver.n}</div>
   </section>`;
