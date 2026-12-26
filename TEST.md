@@ -70,3 +70,11 @@ You need the NDI runtime (see [README.md](README.md#the-ndi-runtime)).
 
 Last test by hand: 2026-12-12, with the runtime in `~/NDI SDK for Linux`. A reference tone on NDI OUT 1 came back
 on NDI IN 1 at the same level.
+
+## Test this repository alone
+
+A clone of this repository is enough: the shared crates come from git. On Linux, first install `libasound2-dev libudev-dev pkg-config`.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml
+```

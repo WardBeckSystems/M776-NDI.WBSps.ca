@@ -524,6 +524,14 @@ MOIP (`7D 00 00 10 01`).
 
 The face imports the micro POD-22 meter through the XTM shell (`src/meters/pod22.ts`), not from POD22.WBSps.ca.
 
+## Test this repository alone
+
+A clone of this repository is enough: the shared crates come from git. On Linux, first install `libasound2-dev libudev-dev pkg-config`.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml
+```
+
 ## Licence
 
 Licensed under the Apache License 2.0 (see LICENSE and NOTICE). © 2016 Tony Kuzub, contributor and maintainer.
