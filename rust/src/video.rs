@@ -281,20 +281,21 @@ mod tests {
     #[test]
     fn video_follows_receive_and_the_lamp_follows_the_frames() {
         let (address, changes) = mock_gateway();
-        {
-            let mut rack = lock(state());
-            rack.video_gateway = address.clone();
-            let receiver = &mut rack.receivers[2];
-            receiver.enable = true;
-            receiver.source = "STUDIO (CAMERA 1)".into();
-            receiver.video.enable = true;
-            receiver.audio_latency_milliseconds = Some(150.0);
-        }
+        // As the face sends them.
+        let post = |body: Value| crate::post(body.as_object().unwrap()).unwrap();
+        post(json!({"video_gateway": format!("{address}/")}));
+        let reply = post(json!({"rx": {"n": 3, "enable": true, "source": "STUDIO (CAMERA 1)", "video": true}}));
+        assert_eq!(reply["video_gateway"]["url"], address.as_str());
+        assert_eq!(reply["rx"][2]["video"]["enable"], true);
+        let saved = std::fs::read_to_string(wbs_log::log_path().with_file_name("ndi.json")).unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!((&saved["rx"][2]["video"], &saved["video_gateway"]), (&json!(true), &json!(address)));
+        lock(state()).receivers[2].audio_latency_milliseconds = Some(150.0);
         pass().unwrap();
         pass().unwrap();
         let video = lock(state()).receivers[2].video.json();
         assert_eq!(video, json!({"enable": true, "present": true, "flow": "video-flow-1", "width": 1920, "height": 1080, "delay_milliseconds": 100, "error": ""}));
-        lock(state()).receivers[2].video.enable = false;
+        post(json!({"rx": {"n": 3, "video": false}}));
         pass().unwrap();
         assert_eq!(lock(state()).receivers[2].video.json()["present"], false);
         let changes = changes.lock().unwrap();
