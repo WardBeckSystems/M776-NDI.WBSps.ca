@@ -1,5 +1,61 @@
 # M776 NDI: NDI® audio in and out of the MXL pool
 
+<!-- made:blocks -->
+## Block diagrams
+
+Solid lines: audio or data. Dotted lines: side chain or control. What each block does: [BLOCKS.md](BLOCKS.md).
+
+### M776 TX NDI Transmitter
+
+```mermaid
+flowchart LR
+    M776_TX__input{{"INPUT SELECT"}}
+    M776_TX__send{{"SEND"}}
+    M776_TX__reader["FLOW READER"]
+    M776_TX__level[/"PLUS 20 DB"\]
+    M776_TX__sender["NDI SENDER"]
+    M776_TX__output(["NDI SOURCE"])
+    M776_TX__peak>"PEAK METER"]
+    M776_TX__tally[["TALLY RETURN"]]
+    M776_TX__input --> M776_TX__reader
+    M776_TX__send -.-> M776_TX__reader
+    M776_TX__reader --> M776_TX__level
+    M776_TX__level --> M776_TX__sender
+    M776_TX__sender --> M776_TX__output
+    M776_TX__reader --> M776_TX__peak
+    M776_TX__sender -.-> M776_TX__tally
+```
+
+### M776 RX NDI Receiver
+
+```mermaid
+flowchart LR
+    M776_RX__source{{"SOURCE SELECT"}}
+    M776_RX__receive{{"RECEIVE"}}
+    M776_RX__ndi(["NDI RECEIVER"])
+    M776_RX__level[/"MINUS 20 DB"\]
+    M776_RX__buffer["JITTER BUFFER"]
+    M776_RX__writer["CLOCKED WRITER"]
+    M776_RX__flow(["RECEIVE FLOW"])
+    M776_RX__peak>"PEAK METER"]
+    M776_RX__latency>"AUDIO LATENCY"]
+    M776_RX__tally[["TALLY SEND"]]
+    M776_RX__video["VIDEO GATEWAY"]
+    M776_RX__source --> M776_RX__ndi
+    M776_RX__receive -.-> M776_RX__ndi
+    M776_RX__ndi --> M776_RX__level
+    M776_RX__level --> M776_RX__buffer
+    M776_RX__buffer --> M776_RX__writer
+    M776_RX__writer --> M776_RX__flow
+    M776_RX__level --> M776_RX__peak
+    M776_RX__ndi --> M776_RX__latency
+    M776_RX__latency -.-> M776_RX__video
+    M776_RX__source -.-> M776_RX__video
+    M776_RX__tally -.-> M776_RX__ndi
+```
+
+<!-- /made:blocks -->
+
 <!-- made:top -->
 | Module | What it does | Live module | Archive document | Core code |
 |---|---|---|---|---|

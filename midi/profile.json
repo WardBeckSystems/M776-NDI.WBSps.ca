@@ -31,7 +31,8 @@
       "resources": [
         "ResourceList",
         "DeviceInfo",
-        "State"
+        "State",
+        "X-Blocks"
       ],
       "parameters": [
         {
@@ -97,6 +98,234 @@
         {
           "path": "ndi/tx4/src",
           "kind": "text"
+        }
+      ],
+      "blocks": [
+        {
+          "name": "M776 TX/input",
+          "label": "INPUT SELECT",
+          "role": "switch",
+          "parameters": [
+            "ndi/tx1/src",
+            "ndi/tx2/src",
+            "ndi/tx3/src",
+            "ndi/tx4/src"
+          ]
+        },
+        {
+          "name": "M776 TX/send",
+          "label": "SEND",
+          "role": "switch",
+          "parameters": [
+            "ndi/tx1/enable",
+            "ndi/tx2/enable",
+            "ndi/tx3/enable",
+            "ndi/tx4/enable"
+          ]
+        },
+        {
+          "name": "M776 TX/reader",
+          "label": "FLOW READER",
+          "role": "processor",
+          "parameters": []
+        },
+        {
+          "name": "M776 TX/level",
+          "label": "PLUS 20 DB",
+          "role": "gain",
+          "parameters": []
+        },
+        {
+          "name": "M776 TX/sender",
+          "label": "NDI SENDER",
+          "role": "processor",
+          "parameters": []
+        },
+        {
+          "name": "M776 TX/output",
+          "label": "NDI SOURCE",
+          "role": "output",
+          "parameters": []
+        },
+        {
+          "name": "M776 TX/peak",
+          "label": "PEAK METER",
+          "role": "meter",
+          "parameters": []
+        },
+        {
+          "name": "M776 TX/tally",
+          "label": "TALLY RETURN",
+          "role": "control",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/source",
+          "label": "SOURCE SELECT",
+          "role": "switch",
+          "parameters": [
+            "ndi/rx1/source",
+            "ndi/rx2/source",
+            "ndi/rx3/source",
+            "ndi/rx4/source"
+          ]
+        },
+        {
+          "name": "M776 RX/receive",
+          "label": "RECEIVE",
+          "role": "switch",
+          "parameters": [
+            "ndi/rx1/enable",
+            "ndi/rx2/enable",
+            "ndi/rx3/enable",
+            "ndi/rx4/enable"
+          ]
+        },
+        {
+          "name": "M776 RX/ndi",
+          "label": "NDI RECEIVER",
+          "role": "input",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/level",
+          "label": "MINUS 20 DB",
+          "role": "gain",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/buffer",
+          "label": "JITTER BUFFER",
+          "role": "delay",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/writer",
+          "label": "CLOCKED WRITER",
+          "role": "processor",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/flow",
+          "label": "RECEIVE FLOW",
+          "role": "output",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/peak",
+          "label": "PEAK METER",
+          "role": "meter",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/latency",
+          "label": "AUDIO LATENCY",
+          "role": "detector",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/tally",
+          "label": "TALLY SEND",
+          "role": "control",
+          "parameters": []
+        },
+        {
+          "name": "M776 RX/video",
+          "label": "VIDEO GATEWAY",
+          "role": "processor",
+          "parameters": []
+        }
+      ],
+      "connections": [
+        {
+          "source": "M776 TX/input",
+          "destination": "M776 TX/reader",
+          "control": false
+        },
+        {
+          "source": "M776 TX/send",
+          "destination": "M776 TX/reader",
+          "control": true
+        },
+        {
+          "source": "M776 TX/reader",
+          "destination": "M776 TX/level",
+          "control": false
+        },
+        {
+          "source": "M776 TX/level",
+          "destination": "M776 TX/sender",
+          "control": false
+        },
+        {
+          "source": "M776 TX/sender",
+          "destination": "M776 TX/output",
+          "control": false
+        },
+        {
+          "source": "M776 TX/reader",
+          "destination": "M776 TX/peak",
+          "control": false
+        },
+        {
+          "source": "M776 TX/sender",
+          "destination": "M776 TX/tally",
+          "control": true
+        },
+        {
+          "source": "M776 RX/source",
+          "destination": "M776 RX/ndi",
+          "control": false
+        },
+        {
+          "source": "M776 RX/receive",
+          "destination": "M776 RX/ndi",
+          "control": true
+        },
+        {
+          "source": "M776 RX/ndi",
+          "destination": "M776 RX/level",
+          "control": false
+        },
+        {
+          "source": "M776 RX/level",
+          "destination": "M776 RX/buffer",
+          "control": false
+        },
+        {
+          "source": "M776 RX/buffer",
+          "destination": "M776 RX/writer",
+          "control": false
+        },
+        {
+          "source": "M776 RX/writer",
+          "destination": "M776 RX/flow",
+          "control": false
+        },
+        {
+          "source": "M776 RX/level",
+          "destination": "M776 RX/peak",
+          "control": false
+        },
+        {
+          "source": "M776 RX/ndi",
+          "destination": "M776 RX/latency",
+          "control": false
+        },
+        {
+          "source": "M776 RX/latency",
+          "destination": "M776 RX/video",
+          "control": true
+        },
+        {
+          "source": "M776 RX/source",
+          "destination": "M776 RX/video",
+          "control": true
+        },
+        {
+          "source": "M776 RX/tally",
+          "destination": "M776 RX/ndi",
+          "control": true
         }
       ]
     }
