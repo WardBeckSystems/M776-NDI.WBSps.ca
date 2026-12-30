@@ -9,7 +9,7 @@
 .ndi-two { display: flex; flex-direction: column; gap: 2px; }
 .ndi-row { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 5px; align-items: center; }
 .ndi-lamp { width: 9px; height: 9px; border-radius: 50%; background: #3a3a3a; box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.6); flex: none; }
-.ndi-lamp.lit { background: #4ade80; box-shadow: 0 0 6px #22c55e; }
+.ndi-lamp.lit { background: var(--health-nominal, #4ade80); box-shadow: 0 0 6px #22c55e; }
 .ndi-lamp.bad { background: #ef4444; box-shadow: 0 0 6px #dc2626; }
 .ndi-meter { flex: 1 1 0; min-height: 0; display: flex; }
 .ndi-meter .ndi-bars { height: auto; min-height: 52px; }
