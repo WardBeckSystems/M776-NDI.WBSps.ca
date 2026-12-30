@@ -1,7 +1,7 @@
 [package]
 name = "wbs-ndi"
 description = "NDI: audio in and out of the MXL pool over NDI (the NDI SDK's runtime, loaded at run time): four transmitters (NDI TX 1 … 4), four receivers (NDI RX 1 … 4)"
-version = "26.12.22"
+version = "26.12.30"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
