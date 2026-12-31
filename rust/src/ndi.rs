@@ -592,8 +592,12 @@ impl Drop for Receiver {
     }
 }
 
-/// Gives the frame's planar float channels at MXL level (None: the frame is not planar float, it is empty, or its
-/// stride or data pointer cannot hold the channel rows).
+/// The sample rates that a frame can have. Why: the rate comes from the sender, and the size of the flow that is made for it
+/// follows from it.
+const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+
+/// Gives the frame's planar float channels at MXL level (None: the frame is not planar float, it is empty, its rate is
+/// not in RATES, or its stride or data pointer cannot hold the channel rows).
 ///
 /// Why: the SDK gives one block with a stride. The MXL flow takes one vector for each channel. The stride comes with a
 /// frame from the network side, so it is checked before any row is read: a negative stride would point far outside the
@@ -606,6 +610,7 @@ unsafe fn planar(frame: &AudioFrameV3) -> Option<Audio> {
     if frame.fourcc != FOURCC_FLTP || frame.p_data.is_null() || frame.no_channels <= 0 || frame.no_samples <= 0 {
         return None;
     }
+    let rate = u32::try_from(frame.sample_rate).ok().filter(|rate| RATES.contains(rate))?;
     let channel_count = frame.no_channels as usize;
     let sample_count = frame.no_samples as usize;
     let stride = usize::try_from(frame.channel_stride_in_bytes).ok()?;
@@ -621,7 +626,7 @@ unsafe fn planar(frame: &AudioFrameV3) -> Option<Audio> {
             std::slice::from_raw_parts(row, sample_count).iter().map(|sample| (*sample * NDI_TO_MXL) as f64).collect()
         })
         .collect();
-    Some(Audio { rate: frame.sample_rate.max(1) as u32, timestamp: frame.timestamp, channels })
+    Some(Audio { rate, timestamp: frame.timestamp, channels })
 }
 
 /// An audio sender, seen on the network as "<THIS MACHINE> (<name>)".
@@ -754,6 +759,20 @@ mod tests {
         // +4 dBu in NDI (1.0) is −20 dBFS in the pool (0.1).
         assert!((planes.channels[1][2] + 0.03).abs() < 1e-6);
         assert!((planes.channels[0][0] - 0.01).abs() < 1e-6);
+    }
+
+    /// Checks that `planar` refuses a sample rate that no sound has.
+    #[test]
+    fn planar_refuses_a_rate_that_cannot_be() {
+        let mut data: Vec<f32> = vec![0.0; 8];
+        let start = data.as_mut_ptr() as *mut u8;
+        let frame = |sample_rate: i32| AudioFrameV3 { sample_rate, no_channels: 2, no_samples: 3, fourcc: FOURCC_FLTP, p_data: start, channel_stride_in_bytes: 16, ..Default::default() };
+        for rate in [i32::MIN, 0, 1, 7_999, 192_001, i32::MAX] {
+            assert!(unsafe { planar(&frame(rate)) }.is_none(), "{rate}");
+        }
+        for rate in [8_000, 44_100, 48_000, 96_000, 192_000] {
+            assert_eq!(unsafe { planar(&frame(rate)) }.unwrap().rate, rate as u32);
+        }
     }
 
     /// Checks that `planar` refuses a stride or a data pointer that cannot hold the channel rows.
