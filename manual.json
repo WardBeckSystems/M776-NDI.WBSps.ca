@@ -1,0 +1,189 @@
+{
+  "modules": [
+    {
+      "model": "M776",
+      "name": "NDI Transmitter",
+      "purpose": "The NDI Transmitter puts a sound flow on the network as an NDI source. NDI (a network standard for video and sound) lets a video switcher or a computer take the sound by its name.",
+      "works": "You pick a flow and give it a name. The Audio Tap sends it to every NDI receiver that asks. There are four transmitters. A pick at INPUT also turns SEND on. The program NDI runtime must be on this computer.",
+      "controls": [
+        {
+          "name": "NAME",
+          "does": "Shows the name on the network, 32 characters at most. It starts at WBS NDI and the number. Click it to write a name.",
+          "match": [
+            "[data-ndi-name]"
+          ]
+        },
+        {
+          "name": "INPUT",
+          "does": "Shows the flow that goes out. Click it to pick a flow. The flows of the NDI receivers are not in the list.",
+          "match": [
+            "[data-ndi-src]"
+          ]
+        },
+        {
+          "name": "Lamp",
+          "does": "Is green while the module sends and red when there is a fault.",
+          "match": [
+            ".ndi-lamp"
+          ]
+        },
+        {
+          "name": "SEND",
+          "does": "Turns the transmitter on or off.",
+          "match": [
+            "[data-ndi-send]"
+          ]
+        },
+        {
+          "name": "Level bars",
+          "does": "Show the level of up to 8 channels.",
+          "match": [
+            ".ndi-meter"
+          ]
+        },
+        {
+          "name": "TAKEN BY",
+          "does": "Counts the receivers that take the source, for example 2 RX. It shows OFF when the module does not send.",
+          "match": [
+            "[data-title=\"TAKEN BY\"]"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "title": "send the program to a video switcher",
+          "steps": [
+            "Click NAME and write a name that the video operator knows.",
+            "Click INPUT and pick the program flow.",
+            "Make sure that SEND is lit.",
+            "Tell the video operator the name.",
+            "Wait until TAKEN BY shows 1 RX."
+          ],
+          "result": "The switcher has the sound and the lamp is green."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The screen shows NO NDI and SEND does not work.",
+          "cause": "The NDI runtime is not on this computer.",
+          "remedy": "Install the NDI runtime on this computer."
+        },
+        {
+          "sign": "The lamp is green, but TAKEN BY shows no receiver.",
+          "cause": "No machine took the source yet, or it is on another network.",
+          "remedy": "Look for the name on the other machine and make sure that both are on one network."
+        },
+        {
+          "sign": "The source is there, but the sound is silent.",
+          "cause": "The picked flow has no sound.",
+          "remedy": "Look at the bars and pick another flow at INPUT."
+        },
+        {
+          "sign": "A screen shows NO TAP.",
+          "cause": "The Audio Tap does not run on this computer.",
+          "remedy": "Start the Ward-Beck Audio Tap."
+        }
+      ],
+      "notes": [
+        "NDI is a trademark of Vizrt NDI AB."
+      ]
+    },
+    {
+      "model": "M776",
+      "name": "NDI Receiver",
+      "purpose": "The NDI Receiver takes the sound of an NDI source from the network and makes it a flow for the console. It can also ask a gateway for the picture.",
+      "works": "The module lists the NDI sources that it finds on the network. A pick at SOURCE also turns RECEIVE on. The sound goes to a flow that is always there, so the router can use it before the source starts. Until sound comes, that flow is silent. There are four receivers. This module itself takes the sound only.",
+      "controls": [
+        {
+          "name": "SOURCE",
+          "does": "Shows the NDI source. Click it to pick another. NOT HEARD marks a source that is no longer on the network.",
+          "match": [
+            "[data-ndi-source]"
+          ]
+        },
+        {
+          "name": "Lamp",
+          "does": "Is green while sound comes in and red when there is a fault.",
+          "match": [
+            ".ndi-lamp"
+          ]
+        },
+        {
+          "name": "RECEIVE",
+          "does": "Turns the receiver on or off.",
+          "match": [
+            "[data-ndi-receive]"
+          ]
+        },
+        {
+          "name": "VIDEO",
+          "where": "On the face when the Audio Tap runs",
+          "does": "Asks the video gateway for the picture of the source. The video lamp beside it is green when the picture comes.",
+          "match": [
+            "[data-ndi-video]"
+          ]
+        },
+        {
+          "name": "Video screen",
+          "where": "On the face when the Audio Tap runs",
+          "does": "Shows the state of the video, for example VID OFF. Click it to type the address of the video gateway.",
+          "match": [
+            "[data-ndi-gateway]"
+          ]
+        },
+        {
+          "name": "Level bars",
+          "does": "Show the level of the received channels.",
+          "match": [
+            ".ndi-meter"
+          ]
+        },
+        {
+          "name": "OUT",
+          "does": "Shows the flow NDI RX and its number. It is green with sound. SLIP counts the times that the sound came too late.",
+          "match": [
+            "[data-title=\"OUT\"]"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "title": "take the sound of a camera",
+          "steps": [
+            "Click SOURCE.",
+            "Pick the camera by its name.",
+            "Make sure that RECEIVE is lit.",
+            "Look at the bars.",
+            "Pick NDI RX with the number of this module in the router or on a channel."
+          ],
+          "result": "OUT is green and the console has the sound of the camera."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The camera is not in the list.",
+          "cause": "It is on another network, or its NDI is off.",
+          "remedy": "Put both on one network and turn on NDI in the camera."
+        },
+        {
+          "sign": "The video screen shows NO GTWY.",
+          "cause": "The address of the video gateway is not correct, or the gateway does not run.",
+          "remedy": "Click the screen and type the address again."
+        },
+        {
+          "sign": "OUT shows a rising SLIP count.",
+          "cause": "The network delivers the sound too late.",
+          "remedy": "Use a cable in place of a wireless network."
+        },
+        {
+          "sign": "A screen shows NO TAP.",
+          "cause": "The Audio Tap does not run on this computer.",
+          "remedy": "Start the Ward-Beck Audio Tap."
+        }
+      ],
+      "notes": [
+        "NDI is a trademark of Vizrt NDI AB."
+      ]
+    }
+  ]
+}

@@ -75,6 +75,101 @@ runtime.
 | **M776 NDI OUT 1 … 4** | Sends one MXL flow as an NDI audio source named `<THIS MACHINE> (<NAME>)`. The source has the width and the rate of the flow, in planar 32-bit float. The Tap refuses SEND while the install profile allows no transmitter. |
 | **M776 NDI IN 1 … 4** | Joins one NDI source (audio only: it asks for no video; see [Video](#video)). It writes the audio into the MXL pool as `wbs-ndi-rx<n>` ("NDI RX n"), with the width and the rate of the source. The flow is always there (silence until audio comes), so that the router and the receivers can patch it. |
 
+## Manual
+
+<!-- made:manual -->
+The same manual is in the console: put the pointer on the module and press **?**.
+
+### M776 NDI Transmitter
+
+#### What it is for
+
+The NDI Transmitter puts a sound flow on the network as an NDI source. NDI (a network standard for video and sound) lets a video switcher or a computer take the sound by its name.
+
+#### How it works
+
+You pick a flow and give it a name. The Audio Tap sends it to every NDI receiver that asks. There are four transmitters. A pick at INPUT also turns SEND on. The program NDI runtime must be on this computer.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **NAME** | Shows the name on the network, 32 characters at most. It starts at WBS NDI and the number. Click it to write a name. |
+| 2 | **INPUT** | Shows the flow that goes out. Click it to pick a flow. The flows of the NDI receivers are not in the list. |
+| 3 | **Lamp** | Is green while the module sends and red when there is a fault. |
+| 4 | **SEND** | Turns the transmitter on or off. |
+| 5 | **Level bars** | Show the level of up to 8 channels. |
+| 6 | **TAKEN BY** | Counts the receivers that take the source, for example 2 RX. It shows OFF when the module does not send. |
+
+#### How to send the program to a video switcher
+
+1. Click NAME and write a name that the video operator knows.
+2. Click INPUT and pick the program flow.
+3. Make sure that SEND is lit.
+4. Tell the video operator the name.
+5. Wait until TAKEN BY shows 1 RX.
+
+**Result:** The switcher has the sound and the lamp is green.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The screen shows NO NDI and SEND does not work. | The NDI runtime is not on this computer. | Install the NDI runtime on this computer. |
+| The lamp is green, but TAKEN BY shows no receiver. | No machine took the source yet, or it is on another network. | Look for the name on the other machine and make sure that both are on one network. |
+| The source is there, but the sound is silent. | The picked flow has no sound. | Look at the bars and pick another flow at INPUT. |
+| A screen shows NO TAP. | The Audio Tap does not run on this computer. | Start the Ward-Beck Audio Tap. |
+
+#### Good to know
+
+- NDI is a trademark of Vizrt NDI AB.
+
+### M776 NDI Receiver
+
+#### What it is for
+
+The NDI Receiver takes the sound of an NDI source from the network and makes it a flow for the console. It can also ask a gateway for the picture.
+
+#### How it works
+
+The module lists the NDI sources that it finds on the network. A pick at SOURCE also turns RECEIVE on. The sound goes to a flow that is always there, so the router can use it before the source starts. Until sound comes, that flow is silent. There are four receivers. This module itself takes the sound only.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **SOURCE** | Shows the NDI source. Click it to pick another. NOT HEARD marks a source that is no longer on the network. |
+| 2 | **Lamp** | Is green while sound comes in and red when there is a fault. |
+| 3 | **RECEIVE** | Turns the receiver on or off. |
+| 4 | **VIDEO** | On the face when the Audio Tap runs. Asks the video gateway for the picture of the source. The video lamp beside it is green when the picture comes. |
+| 5 | **Video screen** | On the face when the Audio Tap runs. Shows the state of the video, for example VID OFF. Click it to type the address of the video gateway. |
+| 6 | **Level bars** | Show the level of the received channels. |
+| 7 | **OUT** | Shows the flow NDI RX and its number. It is green with sound. SLIP counts the times that the sound came too late. |
+
+#### How to take the sound of a camera
+
+1. Click SOURCE.
+2. Pick the camera by its name.
+3. Make sure that RECEIVE is lit.
+4. Look at the bars.
+5. Pick NDI RX with the number of this module in the router or on a channel.
+
+**Result:** OUT is green and the console has the sound of the camera.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The camera is not in the list. | It is on another network, or its NDI is off. | Put both on one network and turn on NDI in the camera. |
+| The video screen shows NO GTWY. | The address of the video gateway is not correct, or the gateway does not run. | Click the screen and type the address again. |
+| OUT shows a rising SLIP count. | The network delivers the sound too late. | Use a cable in place of a wireless network. |
+| A screen shows NO TAP. | The Audio Tap does not run on this computer. | Start the Ward-Beck Audio Tap. |
+
+#### Good to know
+
+- NDI is a trademark of Vizrt NDI AB.
+<!-- /made:manual -->
+
 ## Front
 
 <!-- made:front -->
