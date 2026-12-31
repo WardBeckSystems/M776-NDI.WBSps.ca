@@ -387,7 +387,9 @@ impl<Source: Input> Taker<Source> {
         if !self.counts.due((self.clocks.now)()) {
             return;
         }
-        let want = lock(state()).receivers[self.index].tally;
+        let real = lock(state()).receivers[self.index].tally;
+        // a held TEST adds PROGRAM; the real tally is back when it ends (XTM (Ward-Beck XTM console) issue 449)
+        let want = crate::tally::sent(real, crate::tally::tested(self.index + 1));
         // The SDK keeps the tally and sends it again on each connect, so only a change goes out.
         if let Some(connected) = self.receiver.as_ref().filter(|_| self.sent != Some(want)) {
             connected.set_tally(want);
