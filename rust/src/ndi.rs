@@ -594,8 +594,8 @@ impl Drop for Receiver {
     }
 }
 
-/// Reads the frame's planar float channels at MXL level into `audio` (None, and `audio` as it was: the frame is not planar float, it is empty, or its
-/// stride or data pointer cannot hold the channel rows).
+/// Reads the frame's planar float channels at MXL level into `audio` (None, and `audio` as it was: the frame is not planar
+/// float, it is empty, or its stride or data pointer cannot hold the channel rows).
 ///
 /// Why: the SDK gives one block with a stride. The MXL flow takes one vector for each channel. The stride comes with a
 /// frame from the network side, so it is checked before any row is read: a negative stride would point far outside the
