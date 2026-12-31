@@ -198,7 +198,7 @@ export class NdiView {
     if (transmitterElement) {
       const number = +transmitterElement.dataset.ndiTx!, transmitter = ndi.rack.tx[number - 1]!;
       if (target.closest('[data-ndi-send]')) { ndi.set({ tx: { n: number, enable: !transmitter.enable } }); return; }
-      if (target.closest('[data-ndi-name]')) { openDotKeyboard({ title: `NDI OUT ${number} NAME`, value: transmitter.name, max: 32, done: (name) => ndi.set({ tx: { n: number, name } }) }); return; }
+      if (target.closest('[data-ndi-name]')) { openDotKeyboard({ title: `NDI OUT ${number} NAME`, value: transmitter.name, maximum: 32, done: (name) => ndi.set({ tx: { n: number, name } }) }); return; }
       const inputScreen = target.closest<HTMLElement>('[data-ndi-src]');
       if (inputScreen) {
         clickEvent.preventDefault();
@@ -215,7 +215,7 @@ export class NdiView {
     if (target.closest('[data-ndi-receive]')) { ndi.set({ rx: { n: number, enable: !receiver.enable } }); return; }
     if (target.closest('[data-ndi-video]')) { ndi.set({ rx: { n: number, video: !receiver.video?.enable } }); return; }
     if (target.closest('[data-ndi-gateway]')) {
-      openDotKeyboard({ title: 'VIDEO GATEWAY ADDRESS', value: ndi.rack.video_gateway?.url ?? '', max: 64, anyCase: true, done: (address) => ndi.set({ video_gateway: address }) });
+      openDotKeyboard({ title: 'VIDEO GATEWAY ADDRESS', value: ndi.rack.video_gateway?.url ?? '', maximum: 64, anyCase: true, done: (address) => ndi.set({ video_gateway: address }) });
       return;
     }
     const sourceScreen = target.closest<HTMLElement>('[data-ndi-source]');
