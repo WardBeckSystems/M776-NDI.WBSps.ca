@@ -231,7 +231,8 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         writes: vec![],
         reads: (!transmitter.flow.is_empty()).then(|| transmitter.flow.clone()).into_iter().collect(),
         endpoints: vec!["/api/ndi".into()],
-        extra: json!({"name": transmitter.name, "connections": transmitter.connections}),
+        // `input_places`: one input place, listed also while nothing is connected (XTM (Ward-Beck XTM console) issue 260)
+        extra: json!({"input_places": 1, "name": transmitter.name, "connections": transmitter.connections}),
     }).collect();
     devices.extend(rack.receivers.iter().enumerate().map(|(index, receiver)| wbs_plugin::Device {
         id: format!("nrx-{}", index + 1),
