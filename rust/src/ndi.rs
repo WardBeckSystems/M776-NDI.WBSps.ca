@@ -650,16 +650,24 @@ impl Sender {
 
     /// Sends planar channels (MXL level) at `rate` hertz. The SDK gets the channels at NDI level.
     ///
-    /// Why: transmitters.rs calls this for each block that it reads from the MXL flow.
+    /// Why: a program that sends now and then needs no buffer of its own.
     pub fn send(&self, rate: u32, channels: &[Vec<f32>]) {
+        self.send_with(rate, channels, &mut Vec::new());
+    }
+
+    /// Sends like `send`, with `room` for the samples of the block meanwhile.
+    ///
+    /// Why: transmitters.rs calls this for each block that it reads from the MXL flow, and keeps `room`, so that a block
+    /// allocates nothing.
+    pub fn send_with(&self, rate: u32, channels: &[Vec<f32>], room: &mut Vec<f32>) {
         let Ok(ndi) = runtime() else { return };
         let sample_count = channels.iter().map(Vec::len).min().unwrap_or(0);
         if sample_count == 0 {
             return;
         }
-        let mut interleaved: Vec<f32> = Vec::with_capacity(sample_count * channels.len());
+        room.clear();
         for channel in channels {
-            interleaved.extend(channel[..sample_count].iter().map(|sample| sample / NDI_TO_MXL));
+            room.extend(channel[..sample_count].iter().map(|sample| sample / NDI_TO_MXL));
         }
         let frame = AudioFrameV3 {
             sample_rate: rate as i32,
@@ -667,7 +675,7 @@ impl Sender {
             no_samples: sample_count as i32,
             timecode: TIMECODE_SYNTHESIZE,
             fourcc: FOURCC_FLTP,
-            p_data: interleaved.as_mut_ptr() as *mut u8,
+            p_data: room.as_mut_ptr() as *mut u8,
             channel_stride_in_bytes: (sample_count * 4) as i32,
             p_metadata: std::ptr::null(),
             timestamp: 0,

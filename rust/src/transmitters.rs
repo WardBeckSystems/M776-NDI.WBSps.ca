@@ -4,14 +4,17 @@
 //!
 //! Why a separate file: the transmitter thread is one job, apart from the API (Application Programming Interface,
 //! lib.rs) and the receivers (receivers.rs). lib.rs calls `run` from `post` and `start`. Each 500 milliseconds the thread
-//! reads the sender's tally for tally.rs.
+//! reads the sender's tally for tally.rs. The opener thread (ndi-tx<n>-open: clerk.rs) opens the flow and stores the tally, so
+//! that a pass opens no file and allocates nothing (WardBeckSystems/WBSps.ca-Site-building-tools#64).
 
+use crate::clerk::{TransmitterClerk, TransmitterNews};
 use crate::{ndi, state, tally};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wbs_rackio::block_loop::{BlockWorker, Every};
-use wbs_rackio::{lock, peaks_at_rate, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS};
+use wbs_rackio::opener::Opener;
+use wbs_rackio::{lock, peaks_at_rate, HeldReader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS};
 
 /// Stops the thread of transmitter `index` (0 … 3) and starts a new one when the transmitter is on and has an input.
 ///
@@ -41,14 +44,15 @@ pub(crate) fn run(index: usize) {
     if !enable || flow.is_empty() {
         return;
     }
-    std::thread::Builder::new().name(format!("ndi-tx{}", index + 1)).spawn(move || worker(index, &stop)).ok();
+    std::thread::Builder::new().name(format!("ndi-tx{}", index + 1)).spawn(move || worker(index, stop)).ok();
 }
 
 /// What a transmitter does with its sender. Why: a test drives the transmitter with a sender of its own, with no NDI
 /// runtime.
 trait Output {
     fn add_connection_metadata(&self, element: &str);
-    fn send(&self, rate: u32, channels: &[Vec<f32>]);
+    /// `room` is room for the block that the transmitter keeps.
+    fn send(&self, rate: u32, channels: &[Vec<f32>], room: &mut Vec<f32>);
     fn connections(&self) -> i32;
     fn tally(&self) -> ndi::Tally;
 }
@@ -57,8 +61,8 @@ impl Output for ndi::Sender {
     fn add_connection_metadata(&self, element: &str) {
         ndi::Sender::add_connection_metadata(self, element);
     }
-    fn send(&self, rate: u32, channels: &[Vec<f32>]) {
-        ndi::Sender::send(self, rate, channels);
+    fn send(&self, rate: u32, channels: &[Vec<f32>], room: &mut Vec<f32>) {
+        ndi::Sender::send_with(self, rate, channels, room);
     }
     fn connections(&self) -> i32 {
         ndi::Sender::connections(self)
@@ -85,11 +89,16 @@ struct Transmitter<Sender> {
     name: String,
     /// The NDI sender. It is declared before the reader, so that it is let go first.
     sender: Option<Sender>,
-    reader: Option<Reader>,
+    reader: Option<HeldReader>,
     /// The read position in the ring of the input.
     cursor: usize,
-    /// Opens the flow that is missing, at most once a second.
-    tries: Every,
+    /// The read buffers, from the opener thread, and the room of the sender, kept from block to block.
+    block: Vec<Vec<f32>>,
+    room: Vec<f32>,
+    opener: Opener,
+    news: Arc<TransmitterNews>,
+    /// The last tally that was read.
+    tally: ndi::Tally,
     /// Reads the connections and the tally, each 500 milliseconds.
     counts: Every,
     /// Set by `rewire` when this pass must not send: the wait of the pass.
@@ -102,14 +111,14 @@ struct Transmitter<Sender> {
 
 impl<Sender: Output> Transmitter<Sender> {
     /// Makes the transmitter of slot `index` with its flow and name of now, with nothing open yet.
-    fn new(index: usize, open_sender: fn(&str) -> Result<Sender, String>) -> Self {
+    fn new(index: usize, open_sender: fn(&str) -> Result<Sender, String>, opener: Opener, news: &Arc<TransmitterNews>) -> Self {
         let (flow, name) = {
             let rack = lock(state());
             (rack.transmitters[index].flow.clone(), rack.transmitters[index].name.clone())
         };
         let mut counts = Every::new(Duration::from_millis(500));
         counts.due(Instant::now()); // the first count comes after 500 milliseconds
-        Transmitter { index, flow, name, sender: None, reader: None, cursor: 0, tries: Every::new(Duration::from_secs(1)), counts, hold: None, refuse: wbs_common::profile::refuse_transmit, open_sender }
+        Transmitter { index, flow, name, sender: None, reader: None, cursor: 0, block: Vec::new(), room: Vec::with_capacity(MAXIMUM_CHANNELS * MAXIMUM_BLOCK), opener, news: news.clone(), tally: ndi::Tally::default(), counts, hold: None, refuse: wbs_common::profile::refuse_transmit, open_sender }
     }
 
     /// Removes the sender while the install profile allows no transmitter (`enable` stays). Gives true then.
@@ -118,33 +127,35 @@ impl<Sender: Output> Transmitter<Sender> {
             return false;
         }
         if self.sender.take().is_some() {
-            tally::transmitter_tally(self.index, ndi::Tally::default());
+            self.tell_tally(ndi::Tally::default());
         }
         true
     }
 
-    /// Opens the MXL flow that is missing, at most once a second.
-    fn open_flow(&mut self) {
-        if self.reader.is_some() || !self.tries.due(Instant::now()) {
-            return;
-        }
-        match Reader::open(&self.flow) {
-            Some(opened) if (1..=MAXIMUM_CHANNELS).contains(&opened.channels()) => self.take_flow(opened),
-            Some(opened) => lock(state()).transmitters[self.index].error = format!("INPUT: {} channels (1 … {MAXIMUM_CHANNELS})", opened.channels()),
-            None => lock(state()).transmitters[self.index].error = format!("INPUT: {} not found", self.flow),
+    /// Gives the tally to the clerk, when it is another one.
+    fn tell_tally(&mut self, tally: ndi::Tally) {
+        if tally != self.tally {
+            self.tally = tally;
+            *lock(&self.news.tally) = Some(tally);
+            self.opener.ask();
         }
     }
 
-    /// Takes the flow that was just opened, from its head.
-    fn take_flow(&mut self, opened: Reader) {
-        self.cursor = opened.head().unwrap_or(0);
-        let mut rack = lock(state());
-        let transmitter = &mut rack.transmitters[self.index];
-        transmitter.flow_label = opened.label();
-        transmitter.channels = opened.channels();
-        transmitter.rate = opened.rate();
-        transmitter.error.clear();
-        self.reader = Some(opened);
+    /// Wants the flow, gives it back when it is gone, and takes the opened one from its head.
+    fn meet(&mut self) {
+        let now = Instant::now();
+        if self.opener.source(0).is_empty() {
+            self.opener.want(0, &self.flow, now);
+        }
+        if let Some(gone) = self.reader.take_if(|reader| reader.is_let_go()) {
+            self.opener.again(0, gone, now);
+        }
+        let Transmitter { opener, reader, cursor, block, news, .. } = self;
+        opener.meet(|_, opened| {
+            std::mem::swap(&mut *lock(&news.buffers), block);
+            *cursor = opened.head().unwrap_or(0);
+            reader.replace(opened)
+        });
     }
 
     /// Makes the sender when there is none. Gives false (with the error in the state) when it could not be made.
@@ -177,17 +188,21 @@ impl<Sender: Output> Transmitter<Sender> {
         }
         let (connections, current_tally) = (made.connections(), made.tally());
         lock(state()).transmitters[self.index].connections = connections;
-        tally::transmitter_tally(self.index, current_tally);
+        self.tell_tally(current_tally);
     }
 
     /// Gets the flow and the sender ready. Gives the wait of a pass that has nothing to send with.
     fn prepare(&mut self) -> Option<Duration> {
         if self.refused() {
+            if !self.opener.source(0).is_empty() {
+                self.meet(); // the opener thread gets the tally, and an input that it opened just now is kept
+            }
             return Some(Duration::from_millis(250));
         }
-        self.open_flow();
+        self.meet();
         if self.reader.is_none() {
-            return Some(Duration::from_millis(50));
+            // The opener thread has the answer in a moment, or looks again each second.
+            return Some(Duration::from_millis(if self.opener.is_waiting(0, Instant::now()) { 2 } else { 50 }));
         }
         if !self.ensure_sender() {
             return Some(Duration::from_secs(1));
@@ -200,10 +215,9 @@ impl<Sender: Output> Transmitter<Sender> {
     fn send_block(&mut self) -> Duration {
         let Some(input) = &self.reader else { return Duration::ZERO };
         let Some(head) = input.head() else {
-            self.reader = None;
-            return Duration::ZERO;
+            return Duration::ZERO; // `meet` gives the reader back
         };
-        let ring_length = input.ring_length().max(1);
+        let ring_length = input.reader().ring_length().max(1);
         let mut available = (head + ring_length - self.cursor) % ring_length;
         // The thread fell behind by more than one block: it skips to the newest block, not a long burst.
         if available > MAXIMUM_BLOCK {
@@ -213,18 +227,20 @@ impl<Sender: Output> Transmitter<Sender> {
         if available == 0 {
             return Duration::from_millis(2);
         }
-        let block = input.read(self.cursor, available);
+        // No mark of the reader, which opens a file: the opener thread sets it.
+        wbs_mxl::facts_only(|| input.reader().read_into(self.cursor, available, &mut self.block));
         self.cursor = (self.cursor + available) % ring_length;
         if let Some(made) = &self.sender {
-            made.send(input.rate(), &block);
-            peaks_at_rate(&block, &mut lock(state()).transmitters[self.index].peak, input.rate());
+            let rate = input.reader().rate();
+            made.send(rate, &self.block, &mut self.room);
+            peaks_at_rate(&self.block, &mut lock(state()).transmitters[self.index].peak, rate);
         }
         Duration::ZERO
     }
 }
 
 impl<Sender: Output> BlockWorker for Transmitter<Sender> {
-    /// Follows the install profile, opens the flow and makes the sender that are missing, and reads the tally.
+    /// Follows the install profile, takes the opened flow, makes the sender that is missing, and reads the tally.
     fn rewire(&mut self) {
         self.hold = self.prepare();
     }
@@ -238,14 +254,17 @@ impl<Sender: Output> BlockWorker for Transmitter<Sender> {
     }
 }
 
-/// Runs transmitter `index` until `stop` is set: each pass opens the MXL flow, makes the NDI sender and sends the new
+/// Runs transmitter `index` until `stop` is set: each pass takes the opened MXL flow, makes the NDI sender and sends the new
 /// block.
 ///
 /// Why: the NDI sender must get the flow's audio as it comes. A failed open or sender gives an error in the state,
 /// and the thread tries again after 1 second. Why not `block_loop::run`: it asks real-time priority, and this thread
 /// runs at normal priority.
-fn worker(index: usize, stop: &AtomicBool) {
-    let mut transmitter = Transmitter::new(index, open_ndi_sender);
+fn worker(index: usize, stop: Arc<AtomicBool>) {
+    let news = Arc::new(TransmitterNews::default());
+    let opener = Opener::start(&format!("ndi-tx{}-open", index + 1), 1, TransmitterClerk { index, news: news.clone(), stop: stop.clone() });
+    wbs_rackio::real_time::declare_audio_thread();
+    let mut transmitter = Transmitter::new(index, open_ndi_sender, opener, &news);
     while !stop.load(Ordering::Acquire) {
         std::thread::sleep(transmitter.pass());
     }
@@ -255,3 +274,8 @@ fn worker(index: usize, stop: &AtomicBool) {
 #[cfg(test)]
 #[path = "transmitter_tests.rs"]
 mod tests;
+
+/// The recorded blocks of a run and the proof that a warm pass allocates nothing.
+#[cfg(test)]
+#[path = "transmitter_recording_tests.rs"]
+mod recording_tests;
