@@ -1,0 +1,16 @@
+{
+  "flows": {
+    "wbs-ndi-sent": "100080 frames 21eefaf875410c74"
+  },
+  "told": {
+    "label": "NAME test-ndi-source",
+    "channels": 2,
+    "rate": 48000,
+    "dbfs": [
+      -10.5,
+      -10.5
+    ],
+    "error": "",
+    "connections": 1
+  }
+}

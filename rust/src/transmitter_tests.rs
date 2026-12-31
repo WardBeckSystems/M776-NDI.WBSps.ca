@@ -3,12 +3,14 @@
 //! the NDI (Network Device Interface) sender.
 
 use super::{Output, Transmitter};
+use crate::clerk::{TransmitterClerk, TransmitterNews};
 use crate::{ndi, state};
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::block_loop::BlockWorker;
+use wbs_rackio::opener::Opener;
 use wbs_rackio::{lock, RING_SECONDS};
 
 thread_local! {
@@ -20,7 +22,7 @@ struct TestSender;
 
 impl Output for TestSender {
     fn add_connection_metadata(&self, _element: &str) {}
-    fn send(&self, rate: u32, channels: &[Vec<f32>]) {
+    fn send(&self, rate: u32, channels: &[Vec<f32>], _room: &mut Vec<f32>) {
         SENT.with(|sent| sent.borrow_mut().push((rate, channels.to_vec())));
     }
     fn connections(&self) -> i32 {
@@ -47,8 +49,12 @@ fn source_flow(id: &str) -> Arc<MxlFlow> {
 fn a_pass_sends_the_new_samples() {
     let source = source_flow("wbs-ndi-transmitter-test");
     lock(state()).transmitters[1].flow = source.flow_id.clone();
-    let mut transmitter = Transmitter::new(1, |_| Ok(TestSender));
+    let news = Arc::new(TransmitterNews::default());
+    let mut transmitter = Transmitter::new(1, |_| Ok(TestSender), Opener::new(1), &news);
     transmitter.refuse = || None;
+    let mut clerk = TransmitterClerk { index: 1, news, stop: Arc::default() };
+    assert_eq!(transmitter.pass(), Duration::from_millis(2), "the opener thread looks for the flow");
+    transmitter.opener.desk().look(Instant::now(), &mut clerk);
 
     assert_eq!(transmitter.pass(), Duration::from_millis(2), "nothing new yet");
     let block: Vec<Vec<f64>> = [1.0, -1.0].iter().map(|sign| (0..480).map(|frame_index| sign * frame_index as f64 / 1000.0).collect()).collect();

@@ -41,7 +41,15 @@ impl Fifo {
     ///
     /// Why: each format of the source (width, rate) has its own buffer; a change makes a new one.
     pub(crate) fn new(channel_count: usize, rate: u32) -> Self {
-        Fifo { channels: vec![VecDeque::new(); channel_count], rate, frame: 0, primed: false, underruns: 0, overruns: 0 }
+        // Room for the largest target, the headroom and one more frame, so that a push allocates nothing.
+        let room = rate as usize / 2;
+        Fifo { channels: (0..channel_count).map(|_| VecDeque::with_capacity(room)).collect(), rate, frame: 0, primed: false, underruns: 0, overruns: 0 }
+    }
+
+    /// Makes the buffer empty, as a new one. Why: another source of the same format starts from nothing, and allocates nothing.
+    pub(crate) fn clear(&mut self) {
+        self.channels.iter_mut().for_each(VecDeque::clear);
+        (self.frame, self.primed, self.underruns, self.overruns) = (0, false, 0, 0);
     }
 
     /// Gives the level that the buffer fills to before it gives audio: the largest frame plus `JITTER_SECONDS`.
@@ -81,12 +89,12 @@ impl Fifo {
         }
     }
 
-    /// Takes `sample_count` samples of each channel. Until the buffer fills to its target, it gives silence. When it
+    /// Takes `sample_count` samples of each channel into `samples`. Until the buffer fills to its target, it gives silence. When it
     /// has fewer than `sample_count`, it gives what it has and silence after that (one underrun), and fills to its
     /// target again.
     ///
     /// Why: the pacing loop must write exactly `sample_count` samples each tick, so that the ring moves on the clock.
-    pub(crate) fn take(&mut self, sample_count: usize) -> Vec<Vec<f64>> {
+    pub(crate) fn take_into(&mut self, sample_count: usize, samples: &mut [Vec<f64>]) {
         if !self.primed && self.sample_count() >= self.target() && self.sample_count() > 0 {
             self.primed = true;
         }
@@ -95,14 +103,19 @@ impl Fifo {
             self.underruns += 1;
             self.primed = false;
         }
-        self.channels
-            .iter_mut()
-            .map(|queue| {
-                let mut samples: Vec<f64> = queue.drain(..available).collect();
-                samples.resize(sample_count, 0.0);
-                samples
-            })
-            .collect()
+        for (queue, channel) in self.channels.iter_mut().zip(samples) {
+            channel.clear();
+            channel.extend(queue.drain(..available));
+            channel.resize(sample_count, 0.0);
+        }
+    }
+
+    /// Takes like `take_into`, into new lists. Why: the tests take one block at a time with it.
+    #[cfg(test)]
+    pub(crate) fn take(&mut self, sample_count: usize) -> Vec<Vec<f64>> {
+        let mut samples = vec![Vec::new(); self.channels.len()];
+        self.take_into(sample_count, &mut samples);
+        samples
     }
 }
 

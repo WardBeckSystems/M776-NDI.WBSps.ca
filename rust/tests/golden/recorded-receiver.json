@@ -1,0 +1,256 @@
+{
+  "0099": {
+    "flows": {
+      "wbs-ndi-rx3": "71520 frames 067a636aae232057"
+    },
+    "told": {
+      "source": "",
+      "channels": 2,
+      "rate": 48000,
+      "slips": 0,
+      "buffer": 0,
+      "dbfs": [],
+      "error": "",
+      "connections": 0
+    }
+  },
+  "0199": {
+    "flows": {
+      "wbs-ndi-rx3": "95520 frames ea52ef0d65d1e617"
+    },
+    "told": {
+      "source": "ELSEWHERE (ONE)",
+      "channels": 2,
+      "rate": 48000,
+      "slips": 0,
+      "buffer": 45,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 0
+    }
+  },
+  "0299": {
+    "flows": {
+      "wbs-ndi-rx3": "119520 frames 75b21bcc7a2a72a5"
+    },
+    "told": {
+      "source": "ELSEWHERE (ONE)",
+      "channels": 2,
+      "rate": 48000,
+      "slips": 0,
+      "buffer": 35,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "0399": {
+    "flows": {
+      "wbs-ndi-rx3": "143520 frames b9e2c4e48096195f"
+    },
+    "told": {
+      "source": "ELSEWHERE (ONE)",
+      "channels": 2,
+      "rate": 48000,
+      "slips": 1,
+      "buffer": 45,
+      "dbfs": [
+        -14.1,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "0499": {
+    "flows": {
+      "wbs-ndi-rx3": "167520 frames d874248b1807ac97"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 2,
+      "rate": 48000,
+      "slips": 0,
+      "buffer": 40,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 0
+    }
+  },
+  "0599": {
+    "flows": {
+      "wbs-ndi-rx3": "191520 frames b73e94a37276970a"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 2,
+      "rate": 48000,
+      "slips": 0,
+      "buffer": 30,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "0699": {
+    "flows": {
+      "wbs-ndi-rx3": "215520 frames 2d7567af0a6aadbc"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 6,
+      "rate": 48000,
+      "slips": 0,
+      "buffer": 35,
+      "dbfs": [
+        -14.0,
+        -14.0,
+        -14.0,
+        -14.0,
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "0799": {
+    "flows": {
+      "wbs-ndi-rx3": "239520 frames 045a9644dbfb328e"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 6,
+      "rate": 48000,
+      "slips": 0,
+      "buffer": 35,
+      "dbfs": [
+        -14.0,
+        -14.0,
+        -14.0,
+        -14.0,
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "0899": {
+    "flows": {
+      "wbs-ndi-rx3": "242109 frames 137c577b004be444"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 2,
+      "rate": 44100,
+      "slips": 0,
+      "buffer": 30,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "0999": {
+    "flows": {
+      "wbs-ndi-rx3": "264159 frames 287342dc31cb85d0"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 2,
+      "rate": 44100,
+      "slips": 0,
+      "buffer": 40,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "1099": {
+    "flows": {
+      "wbs-ndi-rx3": "286209 frames 399279639fde46bb"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 2,
+      "rate": 44100,
+      "slips": 0,
+      "buffer": 40,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 0
+    }
+  },
+  "1199": {
+    "flows": {
+      "wbs-ndi-rx3": "308259 frames 26f170555e289e2f"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 2,
+      "rate": 44100,
+      "slips": 0,
+      "buffer": 30,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "1299": {
+    "flows": {
+      "wbs-ndi-rx3": "330309 frames 4efaf2a6295fcc1d"
+    },
+    "told": {
+      "source": "ELSEWHERE (TWO)",
+      "channels": 2,
+      "rate": 44100,
+      "slips": 0,
+      "buffer": 40,
+      "dbfs": [
+        -14.0,
+        -14.0
+      ],
+      "error": "",
+      "connections": 1
+    }
+  },
+  "1399": {
+    "flows": {
+      "wbs-ndi-rx3": "352359 frames 2825963e63c63324"
+    },
+    "told": {
+      "source": "",
+      "channels": 2,
+      "rate": 44100,
+      "slips": 0,
+      "buffer": 0,
+      "dbfs": [],
+      "error": "",
+      "connections": 0
+    }
+  }
+}

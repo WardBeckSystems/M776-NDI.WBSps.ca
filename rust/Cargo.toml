@@ -22,6 +22,7 @@ wbs-sdp = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", re
 wbs-tally = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "f330fde46c136f02f7dd2417459c80ca3eb22f76" }
 
 [dev-dependencies]
+wbs-pass-proof = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "f330fde46c136f02f7dd2417459c80ca3eb22f76" }
 tiny_http = "0.12"
 
 [build-dependencies]
