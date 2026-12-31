@@ -196,18 +196,7 @@ Hold the model number M776 for 0.6 s: the board opens.
 <!-- made:use -->
 Open the XTM at [#ndi](https://xtm.wbsps.ca/#ndi). The [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap) must run on the same computer.
 
-**M776 NDI Transmitter**
-
-1. PUSH NAME to type its network name.
-2. PICK the flow at INPUT. SEND lights.
-3. WATCH the lamp. Green means it sends.
-4. WATCH TAKEN BY count the NDI receivers.
-
-**M776 NDI Receiver**
-
-1. PICK the NDI source at SOURCE. RECEIVE lights.
-2. WATCH the lamp. Green means audio comes.
-3. WATCH OUT turn green. Its flow has sound.
+The steps of each job are in the [Manual](#manual).
 <!-- /made:use -->
 
 ## Controls
