@@ -20,7 +20,7 @@ use crate::{ndi, receiver_flow_id, receiver_label, state, ReceiverState};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
-use wbs_rackio::block_loop::Every;
+use wbs_rackio::block_loop::{self, BlockWorker, Every};
 use wbs_rackio::opener::Opener;
 use wbs_rackio::{hold_peak, lock, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
@@ -233,21 +233,6 @@ impl<Source: Input> Taker<Source> {
         }
     }
 
-    /// Does one pass. Gives the time to wait before the next one. With a receiver, the wait is in its capture.
-    fn pass(&mut self) -> Duration {
-        self.follow_source();
-        self.meet_clerk();
-        let wait = if self.receiver.is_some() { Duration::ZERO } else { wbs_rackio::pace::MIXER_REST };
-        match self.capture() {
-            Some(audio) => self.take_audio(&audio),
-            None => self.let_peaks_fall(),
-        }
-        self.write_due();
-        self.count();
-        self.opener.meet(|_, opened| Some(opened)); // wakes the clerk when there is work for it
-        wait
-    }
-
     /// Takes the source of the state, or the one that a control tool set inside the SDK (Software Development Kit) into SOURCE and RECEIVE.
     fn follow_source(&mut self) {
         let change = self.receiver.as_ref().and_then(Input::source_change).filter(|name| *name != self.joined);
@@ -414,21 +399,40 @@ impl<Source: Input> Taker<Source> {
     }
 }
 
+impl<Source: Input> BlockWorker for Taker<Source> {
+    /// Follows the source, and takes what the clerk made.
+    fn rewire(&mut self) {
+        self.follow_source();
+        self.meet_clerk();
+    }
+
+    /// Takes the next frame of the source into the buffer and writes the samples that are due. Gives the time to wait
+    /// before the next pass: with a receiver none, because the wait is in its capture.
+    fn mix_block(&mut self) -> Duration {
+        let wait = if self.receiver.is_some() { Duration::ZERO } else { wbs_rackio::pace::MIXER_REST };
+        match self.capture() {
+            Some(audio) => self.take_audio(&audio),
+            None => self.let_peaks_fall(),
+        }
+        self.write_due();
+        self.count();
+        self.opener.meet(|_, opened| Some(opened)); // wakes the clerk when there is work for it
+        wait
+    }
+}
+
 /// Runs receiver `index`: it takes the audio frames of the NDI source into its buffer (fifo.rs). Each 5 milliseconds it
 /// writes the due samples from the buffer into the flow, on the TAI (International Atomic Time) clock (silence when the
 /// buffer is empty or no source is set).
 ///
 /// Why: the router and the meters read the flow on the clock. The flow must move also without a source, and the
-/// network's jitter must not reach the ring (NDI.WBSps.ca#2).
+/// network's jitter must not reach the ring (NDI.WBSps.ca#2). The loop is the shared one of wbs_rackio, at ordinary
+/// priority as always.
 fn worker(index: usize) {
     let exchange = Arc::new(Mutex::new(Exchange::new()));
     let clerk = ReceiverClerk::new(index, &exchange, open_ndi_receiver, ndi::can_advertise, Instant::now);
     let opener = Opener::start(&format!("ndi-rx-{}-open", index + 1), 0, clerk);
-    wbs_rackio::real_time::declare_audio_thread();
-    let mut taker = Taker::new(index, Clocks { now: Instant::now, media_now }, opener, &exchange);
-    loop {
-        std::thread::sleep(taker.pass());
-    }
+    block_loop::run_at_ordinary_priority(|| Taker::new(index, Clocks { now: Instant::now, media_now }, opener, &exchange), None);
 }
 
 /// The recorded blocks of a run, the proof that a warm pass allocates nothing, and what comes later.
