@@ -319,8 +319,9 @@ mod tests {
         // The audio time comes from the source's real timestamps, as the receiver thread measures it.
         let receiver = crate::ndi::Receiver::new(&source, "WBS NDI video test").expect("an NDI receiver");
         let started = Instant::now();
+        let mut audio = crate::ndi::Audio::default();
         let audio_latency = loop {
-            if let Ok(Some(crate::ndi::Frame::Audio(audio))) = receiver.capture(100) {
+            if let Ok(Some(crate::ndi::Frame::Audio)) = receiver.capture(100, &mut audio) {
                 if let Some(latency) = crate::receivers::audio_latency(audio.timestamp, std::time::SystemTime::now(), 80.0) {
                     if started.elapsed() > Duration::from_secs(2) {
                         break latency;
