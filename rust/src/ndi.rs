@@ -451,7 +451,9 @@ pub const TIMESTAMP_UNKNOWN: i64 = i64::MAX;
 
 /// One captured audio frame: the rate in hertz and the planar channels at MXL level.
 ///
-/// Why: receivers.rs writes these channels into the MXL flow as they are.
+/// Why: receivers.rs writes these channels into the MXL flow as they are. It keeps one `Audio` from frame to frame, so that a
+/// frame allocates nothing.
+#[derive(Default)]
 pub struct Audio {
     pub rate: u32,
     /// When the sender gave the frame to its SDK (Software Development Kit), in steps of 100 nanoseconds since 1970
@@ -460,11 +462,11 @@ pub struct Audio {
     pub channels: Vec<Vec<f64>>,
 }
 
-/// One captured frame: audio, or the XML text of a metadata frame.
+/// One captured frame: audio (it is in the `Audio` that `capture` got), or the XML text of a metadata frame.
 ///
 /// Why: the sender's connection metadata (its identity, meta.rs) comes on the same call as its audio.
 pub enum Frame {
-    Audio(Audio),
+    Audio,
     Meta(String),
 }
 
@@ -533,21 +535,21 @@ impl Receiver {
         changed.then_some(text)
     }
 
-    /// Waits up to `timeout_milliseconds` for audio or metadata. Ok(None): no such frame came in that time. Err: the
+    /// Waits up to `timeout_milliseconds` for audio, which goes into `audio`, or metadata. Ok(None): no such frame came in that time. Err: the
     /// connection failed.
     ///
     /// Why: receivers.rs calls this in its loop. The time limit lets the loop write silence and see its stop flag. The
     /// metadata frames carry the sender's identity (meta.rs).
-    pub fn capture(&self, timeout_milliseconds: u32) -> Result<Option<Frame>, Lost> {
+    pub fn capture(&self, timeout_milliseconds: u32, audio: &mut Audio) -> Result<Option<Frame>, Lost> {
         let Ok(ndi) = runtime() else { return Err(Lost) };
-        let mut audio = AudioFrameV3::default();
+        let mut frame = AudioFrameV3::default();
         let mut metadata = MetadataFrame { length: 0, timecode: 0, p_data: std::ptr::null_mut() };
-        let frame_type = unsafe { (ndi.recv_capture_v3)(self.instance, std::ptr::null_mut(), &mut audio, (&mut metadata as *mut MetadataFrame).cast(), timeout_milliseconds) };
+        let frame_type = unsafe { (ndi.recv_capture_v3)(self.instance, std::ptr::null_mut(), &mut frame, (&mut metadata as *mut MetadataFrame).cast(), timeout_milliseconds) };
         match frame_type {
             FRAME_AUDIO => {
-                let out = unsafe { planar(&audio) };
-                unsafe { (ndi.recv_free_audio_v3)(self.instance, &audio) };
-                Ok(out.map(Frame::Audio))
+                let is_read = unsafe { read_planar(&frame, audio) }.is_some();
+                unsafe { (ndi.recv_free_audio_v3)(self.instance, &frame) };
+                Ok(is_read.then_some(Frame::Audio))
             }
             FRAME_METADATA => {
                 let text = if metadata.p_data.is_null() { String::new() } else { unsafe { CStr::from_ptr(metadata.p_data) }.to_string_lossy().into_owned() };
@@ -596,8 +598,8 @@ impl Drop for Receiver {
 /// follows from it.
 const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 
-/// Gives the frame's planar float channels at MXL level (None: the frame is not planar float, it is empty, its rate is
-/// not in RATES, or its stride or data pointer cannot hold the channel rows).
+/// Reads the frame's planar float channels at MXL level into `audio` (None, and `audio` as it was: the frame is not planar
+/// float, it is empty, its rate is not in RATES, or its stride or data pointer cannot hold the channel rows).
 ///
 /// Why: the SDK gives one block with a stride. The MXL flow takes one vector for each channel. The stride comes with a
 /// frame from the network side, so it is checked before any row is read: a negative stride would point far outside the
@@ -606,7 +608,7 @@ const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 /// # Safety
 /// `frame` is a frame that the SDK filled: p_data holds no_channels rows of channel_stride_in_bytes. The SDK gives no
 /// length of the block, so this one fact cannot be checked here.
-unsafe fn planar(frame: &AudioFrameV3) -> Option<Audio> {
+unsafe fn read_planar(frame: &AudioFrameV3, audio: &mut Audio) -> Option<()> {
     if frame.fourcc != FOURCC_FLTP || frame.p_data.is_null() || frame.no_channels <= 0 || frame.no_samples <= 0 {
         return None;
     }
@@ -620,13 +622,14 @@ unsafe fn planar(frame: &AudioFrameV3) -> Option<Audio> {
     }
     // The end of the last row must be a distance that a pointer can hold (this matters on a 32-bit machine).
     (channel_count - 1).checked_mul(stride)?.checked_add(row_length).filter(|length| *length <= isize::MAX as usize)?;
-    let channels = (0..channel_count)
-        .map(|channel| {
-            let row = frame.p_data.add(channel * stride) as *const f32;
-            std::slice::from_raw_parts(row, sample_count).iter().map(|sample| (*sample * NDI_TO_MXL) as f64).collect()
-        })
-        .collect();
-    Some(Audio { rate, timestamp: frame.timestamp, channels })
+    audio.channels.resize_with(channel_count, Vec::new);
+    for (channel, samples) in audio.channels.iter_mut().enumerate() {
+        let row = frame.p_data.add(channel * stride) as *const f32;
+        samples.clear();
+        samples.extend(std::slice::from_raw_parts(row, sample_count).iter().map(|sample| f64::from(*sample * NDI_TO_MXL)));
+    }
+    (audio.rate, audio.timestamp) = (rate, frame.timestamp);
+    Some(())
 }
 
 /// An audio sender, seen on the network as "<THIS MACHINE> (<name>)".
@@ -748,6 +751,33 @@ mod tests {
         assert_eq!(FOURCC_FLTP, 0x7054_4C46);
     }
 
+    /// Reads a frame into a new `Audio`.
+    unsafe fn planar(frame: &AudioFrameV3) -> Option<Audio> {
+        let mut audio = Audio::default();
+        read_planar(frame, &mut audio).map(|()| audio)
+    }
+
+    /// The second frame of the same size goes into the room of the first: it allocates nothing. A frame that is refused
+    /// leaves what was read before.
+    #[test]
+    fn a_frame_goes_into_the_room_of_the_one_before() {
+        let mut data: Vec<f32> = vec![0.1, 0.2, 0.3, 0.4];
+        let frame = |channels: i32, samples: i32, data: &mut [f32]| AudioFrameV3 { sample_rate: 48000, no_channels: channels, no_samples: samples, fourcc: FOURCC_FLTP, p_data: data.as_mut_ptr() as *mut u8, channel_stride_in_bytes: 8, ..Default::default() };
+        let mut audio = Audio::default();
+        assert!(unsafe { read_planar(&frame(2, 2, &mut data), &mut audio) }.is_some());
+        let first = audio.channels.clone();
+        data.reverse();
+        let mut is_read = false;
+        let found = wbs_pass_proof::watch(|| is_read = unsafe { read_planar(&frame(2, 2, &mut data), &mut audio) }.is_some());
+        assert_eq!((is_read, found), (true, wbs_pass_proof::Found::NOTHING));
+        assert_eq!(audio.channels, [[first[1][1], first[1][0]], [first[0][1], first[0][0]]]);
+        let second = audio.channels.clone();
+        assert!(unsafe { read_planar(&frame(2, 0, &mut data), &mut audio) }.is_none());
+        assert_eq!((audio.rate, &audio.channels), (48000, &second));
+        assert!(unsafe { read_planar(&frame(1, 1, &mut data), &mut audio) }.is_some());
+        assert_eq!(audio.channels, [[second[0][0]]], "a smaller frame leaves nothing of the one before");
+    }
+
     /// Checks that `planar` reads each channel row with the stride, and changes NDI level to MXL level.
     #[test]
     fn planar_reads_each_channel_row() {
@@ -824,7 +854,7 @@ mod tests {
         while sender.tally() != (Tally { on_program: true, on_preview: false }) {
             assert!(started.elapsed() < Duration::from_secs(15), "the sender never saw PROGRAM from {full}");
             sender.send(48000, &[vec![0.0; 480]]);
-            let _ = receiver.capture(10);
+            let _ = receiver.capture(10, &mut Audio::default());
         }
         eprintln!("PROGRAM from the receiver reached the sender in {:?}", started.elapsed());
         receiver.set_tally(Tally::default());
@@ -855,7 +885,7 @@ mod tests {
         while identity.is_none() || !web {
             assert!(started.elapsed() < Duration::from_secs(15), "the receiver never got the identity of {full}");
             sender.send(48000, &[vec![0.0; 480]]);
-            if let Ok(Some(Frame::Meta(xml))) = receiver.capture(10) {
+            if let Ok(Some(Frame::Meta(xml))) = receiver.capture(10, &mut Audio::default()) {
                 if xml.contains("web_control=\"http://") {
                     eprintln!("web control as the receiver gets it: {xml}");
                     web = true;

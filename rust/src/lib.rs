@@ -90,7 +90,7 @@ fn default_transmitter_name(number: usize) -> String {
 /// The settings and the live state of one transmitter.
 ///
 /// Why: the API, the face and the transmitter thread share this state through the rack's mutex.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct TransmitterState {
     enable: bool,
     /// The MXL flow that the transmitter sends ("src" in the API).
@@ -113,7 +113,7 @@ struct TransmitterState {
 /// The settings and the live state of one receiver.
 ///
 /// Why: the API, the face and the receiver thread share this state through the rack's mutex.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ReceiverState {
     enable: bool,
     source: String,
@@ -145,6 +145,7 @@ struct ReceiverState {
 /// The whole rack: the transmitters, the receivers and the NDI sources that the finder hears.
 ///
 /// Why: one mutex holds all the rack's state, so that the API reads one consistent picture.
+#[derive(Clone)]
 struct State {
     transmitters: Vec<TransmitterState>,
     receivers: Vec<ReceiverState>,
@@ -193,7 +194,8 @@ fn runtime() -> Value {
 ///
 /// Why: the face, the plugin's signal path and the parameters read all their values from this reply.
 pub fn status() -> Value {
-    let rack = lock(state());
+    // The audio threads wait for this lock: it is held for a copy only. `runtime` below can look for the library on the disk.
+    let rack = lock(state()).clone();
     let refused = wbs_common::profile::refuse_transmit();
     let transmitters: Vec<Value> = rack.transmitters.iter().enumerate().map(|(index, transmitter)| json!({
         "n": index + 1, "enable": transmitter.enable, "name": transmitter.name, "src": transmitter.flow, "src_label": transmitter.flow_label,

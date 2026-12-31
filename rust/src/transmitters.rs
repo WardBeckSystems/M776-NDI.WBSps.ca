@@ -12,7 +12,7 @@ use crate::{ndi, state, tally};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wbs_rackio::block_loop::{BlockWorker, Every};
+use wbs_rackio::block_loop::{self, BlockWorker, Every};
 use wbs_rackio::opener::Opener;
 use wbs_rackio::{lock, peaks_at_rate, HeldReader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS};
 
@@ -258,16 +258,12 @@ impl<Sender: Output> BlockWorker for Transmitter<Sender> {
 /// block.
 ///
 /// Why: the NDI sender must get the flow's audio as it comes. A failed open or sender gives an error in the state,
-/// and the thread tries again after 1 second. Why not `block_loop::run`: it asks real-time priority, and this thread
-/// runs at normal priority.
+/// and the thread tries again after 1 second. The loop is the shared one of wbs_rackio, at ordinary
+/// priority as always.
 fn worker(index: usize, stop: Arc<AtomicBool>) {
     let news = Arc::new(TransmitterNews::default());
     let opener = Opener::start(&format!("ndi-tx{}-open", index + 1), 1, TransmitterClerk { index, news: news.clone(), stop: stop.clone() });
-    wbs_rackio::real_time::declare_audio_thread();
-    let mut transmitter = Transmitter::new(index, open_ndi_sender, opener, &news);
-    while !stop.load(Ordering::Acquire) {
-        std::thread::sleep(transmitter.pass());
-    }
+    block_loop::run_at_ordinary_priority(|| Transmitter::new(index, open_ndi_sender, opener, &news), Some(&stop));
 }
 
 /// The tests of the passes of a transmitter, sample by sample.

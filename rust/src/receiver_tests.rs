@@ -58,6 +58,8 @@ pub(crate) fn write_recording(recording: &Recording, name: &str) {
 #[derive(Default)]
 struct Network {
     frames: VecDeque<ndi::Audio>,
+    /// The frames that the receiver has copied. Why kept: the memory of the test must not go in a pass.
+    copied: Vec<ndi::Audio>,
     is_lost: bool,
     /// The source that a control tool set.
     change: Option<String>,
@@ -66,7 +68,7 @@ struct Network {
     gone: usize,
     connected: Vec<String>,
 }
-static NETWORK: Mutex<Network> = Mutex::new(Network { frames: VecDeque::new(), is_lost: false, change: None, made: 0, gone: 0, connected: Vec::new() });
+static NETWORK: Mutex<Network> = Mutex::new(Network { frames: VecDeque::new(), copied: Vec::new(), is_lost: false, change: None, made: 0, gone: 0, connected: Vec::new() });
 
 /// An NDI receiver of the test.
 pub(crate) struct TestReceiver;
@@ -93,12 +95,16 @@ impl Input for TestReceiver {
     fn connect(&self, source: &str) {
         lock(&NETWORK).connected.push(source.into());
     }
-    fn capture(&self, _timeout_milliseconds: u32) -> Result<Option<ndi::Frame>, ndi::Lost> {
+    fn capture(&self, _timeout_milliseconds: u32, audio: &mut ndi::Audio) -> Result<Option<ndi::Frame>, ndi::Lost> {
         let mut network = lock(&NETWORK);
         if std::mem::take(&mut network.is_lost) {
             return Err(ndi::Lost);
         }
-        Ok(network.frames.pop_front().map(ndi::Frame::Audio))
+        let Some(frame) = network.frames.pop_front() else { return Ok(None) };
+        (audio.rate, audio.timestamp) = (frame.rate, frame.timestamp);
+        audio.channels.clone_from(&frame.channels);
+        network.copied.push(frame);
+        Ok(Some(ndi::Frame::Audio))
     }
     fn advertise(&mut self) -> bool {
         false
@@ -236,25 +242,27 @@ fn the_recorded_blocks_of_a_receiver_are_the_same() {
     });
 }
 
-/// With no source, while it receives, and also in the passes that look and count, each second. A pass with a frame frees
-/// that frame (a list for each channel and the list of them), which the test, in place of ndi.rs, made.
+/// With no source, while it receives, and also in the passes that look and count, each second. The first frame of a size
+/// gets its room in the pass that takes it (ndi.rs `read_planar`); the next go into the same room.
 #[test]
 fn a_warm_pass_of_a_receiver_allocates_nothing_and_opens_no_file() {
     in_its_own_process("receivers::receiver_tests::a_warm_pass_of_a_receiver_allocates_nothing_and_opens_no_file", || {
         let mut studio = Studio::new();
-        lock(&NETWORK).frames.reserve(8);
-        let mut waiting = 0;
+        {
+            let mut network = lock(&NETWORK);
+            network.frames.reserve(8);
+            network.copied.reserve(8);
+        }
         drive(&mut |pass, found| {
-            let taken = waiting - lock(&NETWORK).frames.len();
-            if studio.steps > 20 && ![100, 101].contains(&studio.steps) {
-                let frame = taken as u64 * 3;
-                assert_eq!((found.allocations as u64, found.releases as u64, found.file_opens as u64), (0, frame, 0), "step {}, pass {pass}", studio.steps);
+            lock(&NETWORK).copied.clear();
+            // Step 102 has the first frame.
+            if studio.steps > 20 && !(100..=102).contains(&studio.steps) {
+                assert_eq!(found, Found::NOTHING, "step {}, pass {pass}", studio.steps);
             }
             if studio.step(pass) == Some(100) {
                 receive("ELSEWHERE (ONE)");
                 studio.is_on = true;
             }
-            waiting = lock(&NETWORK).frames.len();
             studio.steps < 1000
         });
     });

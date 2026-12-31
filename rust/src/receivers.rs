@@ -20,7 +20,7 @@ use crate::{ndi, receiver_flow_id, receiver_label, state, ReceiverState};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
-use wbs_rackio::block_loop::Every;
+use wbs_rackio::block_loop::{self, BlockWorker, Every};
 use wbs_rackio::opener::Opener;
 use wbs_rackio::{hold_peak, lock, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
@@ -125,7 +125,7 @@ pub(crate) fn needs_receiver(source: &str, can_advertise: impl FnOnce() -> bool)
 pub(crate) trait Input: Send + 'static {
     fn source_change(&self) -> Option<String>;
     fn connect(&self, source: &str);
-    fn capture(&self, timeout_milliseconds: u32) -> Result<Option<ndi::Frame>, ndi::Lost>;
+    fn capture(&self, timeout_milliseconds: u32, audio: &mut ndi::Audio) -> Result<Option<ndi::Frame>, ndi::Lost>;
     fn advertise(&mut self) -> bool;
     fn connections(&self) -> i32;
     fn set_tally(&self, tally: ndi::Tally) -> bool;
@@ -138,8 +138,8 @@ impl Input for ndi::Receiver {
     fn connect(&self, source: &str) {
         ndi::Receiver::connect(self, source);
     }
-    fn capture(&self, timeout_milliseconds: u32) -> Result<Option<ndi::Frame>, ndi::Lost> {
-        ndi::Receiver::capture(self, timeout_milliseconds)
+    fn capture(&self, timeout_milliseconds: u32, audio: &mut ndi::Audio) -> Result<Option<ndi::Frame>, ndi::Lost> {
+        ndi::Receiver::capture(self, timeout_milliseconds, audio)
     }
     fn advertise(&mut self) -> bool {
         ndi::Receiver::advertise(self)
@@ -191,6 +191,8 @@ struct Taker<Source> {
     /// The slips of the earlier buffers and writers of this thread (a format change makes new ones).
     slips_before: u64,
     receiver: Option<Source>,
+    /// The newest frame of the source, kept from frame to frame.
+    audio: ndi::Audio,
     /// The source that the NDI receiver is set to ("": none, or RECEIVE is off).
     joined: String,
     /// The tally that went upstream on this receiver (None: not sent yet; a new receiver sends again).
@@ -222,6 +224,7 @@ impl<Source: Input> Taker<Source> {
             writer: ClockedWriter::default(),
             slips_before: 0,
             receiver: None,
+            audio: ndi::Audio::default(),
             joined: String::with_capacity(256),
             sent: None,
             asked_format: None,
@@ -231,21 +234,6 @@ impl<Source: Input> Taker<Source> {
             opener,
             exchange: exchange.clone(),
         }
-    }
-
-    /// Does one pass. Gives the time to wait before the next one. With a receiver, the wait is in its capture.
-    fn pass(&mut self) -> Duration {
-        self.follow_source();
-        self.meet_clerk();
-        let wait = if self.receiver.is_some() { Duration::ZERO } else { wbs_rackio::pace::MIXER_REST };
-        match self.capture() {
-            Some(audio) => self.take_audio(&audio),
-            None => self.let_peaks_fall(),
-        }
-        self.write_due();
-        self.count();
-        self.opener.meet(|_, opened| Some(opened)); // wakes the clerk when there is work for it
-        wait
     }
 
     /// Takes the source of the state, or the one that a control tool set inside the SDK (Software Development Kit) into SOURCE and RECEIVE.
@@ -312,31 +300,33 @@ impl<Source: Input> Taker<Source> {
         exchange.has_receiver = self.receiver.is_some();
     }
 
-    /// Waits for the next frame of the source, at most `TICK_MILLISECONDS`.
-    fn capture(&mut self) -> Option<ndi::Audio> {
-        match self.receiver.as_ref()?.capture(TICK_MILLISECONDS) {
-            Ok(Some(ndi::Frame::Audio(audio))) => Some(audio),
+    /// Waits for the next frame of the source, at most `TICK_MILLISECONDS`. Gives true when audio came: it is in `audio`.
+    fn capture(&mut self) -> bool {
+        let Some(receiver) = &self.receiver else { return false };
+        match receiver.capture(TICK_MILLISECONDS, &mut self.audio) {
+            Ok(Some(ndi::Frame::Audio)) => true,
             Ok(Some(ndi::Frame::Meta(xml))) => {
                 // The source's identity comes once on each connect (meta.rs, NDI.WBSps.ca#5).
                 if let Some(identity) = crate::meta::parse(&xml) {
                     lock(state()).receivers[self.index].sender = Some(identity);
                 }
-                None
+                false
             }
-            Ok(None) => None,
+            Ok(None) => false,
             Err(ndi::Lost) => {
                 let mut exchange = lock(&self.exchange);
                 exchange.gone.extend(self.receiver.take());
                 (exchange.has_receiver, exchange.is_lost) = (false, true);
                 self.opener.ask();
-                None
+                false
             }
         }
     }
 
-    /// Puts one frame into the buffer. A frame of another width or rate asks the clerk for a flow like it; the frames until
+    /// Puts the frame that came into the buffer. A frame of another width or rate asks the clerk for a flow like it; the frames until
     /// that is there are not heard, and the flow goes on with silence.
-    fn take_audio(&mut self, audio: &ndi::Audio) {
+    fn take_audio(&mut self) {
+        let audio = &self.audio;
         let channel_count = audio.channels.len().min(MAXIMUM_CHANNELS);
         let Output { flow, fifo, .. } = &mut self.output;
         self.quiet = (self.clocks.now)();
@@ -414,21 +404,41 @@ impl<Source: Input> Taker<Source> {
     }
 }
 
+impl<Source: Input> BlockWorker for Taker<Source> {
+    /// Follows the source, and takes what the clerk made.
+    fn rewire(&mut self) {
+        self.follow_source();
+        self.meet_clerk();
+    }
+
+    /// Takes the next frame of the source into the buffer and writes the samples that are due. Gives the time to wait
+    /// before the next pass: with a receiver none, because the wait is in its capture.
+    fn mix_block(&mut self) -> Duration {
+        let wait = if self.receiver.is_some() { Duration::ZERO } else { wbs_rackio::pace::MIXER_REST };
+        if self.capture() {
+            self.take_audio();
+        } else {
+            self.let_peaks_fall();
+        }
+        self.write_due();
+        self.count();
+        self.opener.meet(|_, opened| Some(opened)); // wakes the clerk when there is work for it
+        wait
+    }
+}
+
 /// Runs receiver `index`: it takes the audio frames of the NDI source into its buffer (fifo.rs). Each 5 milliseconds it
 /// writes the due samples from the buffer into the flow, on the TAI (International Atomic Time) clock (silence when the
 /// buffer is empty or no source is set).
 ///
 /// Why: the router and the meters read the flow on the clock. The flow must move also without a source, and the
-/// network's jitter must not reach the ring (NDI.WBSps.ca#2).
+/// network's jitter must not reach the ring (NDI.WBSps.ca#2). The loop is the shared one of wbs_rackio, at ordinary
+/// priority as always.
 fn worker(index: usize) {
     let exchange = Arc::new(Mutex::new(Exchange::new()));
     let clerk = ReceiverClerk::new(index, &exchange, open_ndi_receiver, ndi::can_advertise, Instant::now);
     let opener = Opener::start(&format!("ndi-rx-{}-open", index + 1), 0, clerk);
-    wbs_rackio::real_time::declare_audio_thread();
-    let mut taker = Taker::new(index, Clocks { now: Instant::now, media_now }, opener, &exchange);
-    loop {
-        std::thread::sleep(taker.pass());
-    }
+    block_loop::run_at_ordinary_priority(|| Taker::new(index, Clocks { now: Instant::now, media_now }, opener, &exchange), None);
 }
 
 /// The recorded blocks of a run, the proof that a warm pass allocates nothing, and what comes later.

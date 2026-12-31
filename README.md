@@ -314,7 +314,7 @@ Crate [`wbs-ndi`](https://github.com/WardBeckSystems/M776-NDI.WBSps.ca/tree/main
 | `struct Audio` (`ndi`) | One captured audio frame: the rate in hertz and the planar channels at MXL level. |
 | `enum Frame` (`ndi`) | One captured frame: audio, or the XML text of a metadata frame. |
 | `fn new(source: &str, name: &str) -> Option<Receiver>` (`ndi`, `Receiver`) | Makes a receiver of the source `source`, seen on the network as `name` (None: no runtime, or the SDK refused). |
-| `fn capture(&self, timeout_milliseconds: u32) -> Result<Option<Frame>, Lost>` (`ndi`, `Receiver`) | Waits up to `timeout_milliseconds` for audio or metadata. |
+| `fn capture(&self, timeout_milliseconds: u32, audio: &mut Audio) -> Result<Option<Frame>, Lost>` (`ndi`, `Receiver`) | Waits up to `timeout_milliseconds` for audio or metadata. |
 | `fn connections(&self) -> i32` (`ndi`, `Receiver`) | Gives the number of connections of the receiver. |
 | `fn set_tally(&self, tally: Tally) -> bool` (`ndi`, `Receiver`) | Sends the tally `tally` upstream, to the source. |
 | `struct Sender(Instance)` (`ndi`) | An audio sender, seen on the network as "&lt;THIS MACHINE> (&lt;name>)". |
