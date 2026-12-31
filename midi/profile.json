@@ -31,72 +31,115 @@
       "resources": [
         "ResourceList",
         "DeviceInfo",
-        "State",
+        "X-State",
+        "X-ParameterList",
+        "X-Blocks",
         "X-Blocks"
       ],
       "parameters": [
         {
+          "path": "inputs/ndi/ntx-N-read-N/source",
+          "group": "input",
+          "kind": "text"
+        },
+        {
+          "path": "inputs/ndi/ntx-N-read-N/state",
+          "group": "input",
+          "kind": "enum",
+          "options": [
+            "null",
+            "connected",
+            "silent",
+            "active"
+          ]
+        },
+        {
+          "path": "inputs/ndi/ntx-N-read-N/level_db",
+          "group": "input",
+          "kind": "number",
+          "min": -120.0,
+          "max": 24.0,
+          "step": 1.0,
+          "unit": "dB"
+        },
+        {
           "path": "ndi/rx1/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/rx1/source",
+          "group": "parameter",
           "kind": "text"
         },
         {
           "path": "ndi/rx2/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/rx2/source",
+          "group": "parameter",
           "kind": "text"
         },
         {
           "path": "ndi/rx3/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/rx3/source",
+          "group": "parameter",
           "kind": "text"
         },
         {
           "path": "ndi/rx4/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/rx4/source",
+          "group": "parameter",
           "kind": "text"
         },
         {
           "path": "ndi/tx1/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/tx1/src",
+          "group": "parameter",
           "kind": "text"
         },
         {
           "path": "ndi/tx2/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/tx2/src",
+          "group": "parameter",
           "kind": "text"
         },
         {
           "path": "ndi/tx3/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/tx3/src",
+          "group": "parameter",
           "kind": "text"
         },
         {
           "path": "ndi/tx4/enable",
+          "group": "parameter",
           "kind": "bool"
         },
         {
           "path": "ndi/tx4/src",
+          "group": "parameter",
           "kind": "text"
         }
       ],
