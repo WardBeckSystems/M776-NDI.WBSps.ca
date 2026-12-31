@@ -33,6 +33,8 @@ import { racks } from '../../src/audio/engine/racks';
 import { Pod22Rack8 } from '../../src/meters/pod22';
 import { ndi, type NdiTransmitter, type NdiReceiver } from './ndi';
 import { escapeMarkup } from '../../src/core/escape-markup';
+import { tapOrHold } from '../../src/core/tap-or-hold';
+import { heldTestKey } from '../../src/core/held-test';
 
 /** The width of each dot-matrix screen, in characters. Why: all screens on the module have the same width. */
 const COLUMNS = 8;
@@ -129,6 +131,7 @@ function receiverHtml(receiver: NdiReceiver): string {
     <div class="wbs-mod-grp${idle}">
       <div class="ndi-row"><i class="ndi-lamp${receiver.receiving ? ' lit' : receiver.enable && receiver.error ? ' bad' : ''}" title="${escapeMarkup(lampTitle)}"></i>
         <button type="button" class="wbs-key${receiver.enable ? ' active' : ''}" data-ndi-receive aria-pressed="${receiver.enable}"${runtimeLoaded ? '' : ' disabled'} title="${escapeMarkup(receiver.enable ? 'Receiving: press to let the source go' : 'Join the source (audio only)')}">RECEIVE</button></div>
+      ${receiver.test === undefined ? '' : `<div class="ndi-row"><button type="button" class="wbs-key${receiver.test ? ' active lit' : ''}" data-ndi-test aria-pressed="${receiver.test}" title="TEST: the source sees PROGRAM from this receiver while the key is held. Its real tally is back when you let go">TEST</button></div>`}
     </div>
     ${on ? videoHtml(receiver) : ''}
     <div class="wbs-mod-grp ndi-meter${idle}">${bars(`rx${receiver.n}`, receiver.channels)}</div>
@@ -159,6 +162,12 @@ export class NdiView {
     ndi.watch(this.element);
     racks.watch(this.element); // The INPUT list needs the MXL flows.
     this.render();
+    // the held TEST of a receiver's tally (XTM issue 449), before the click code: `tapOrHold` stops its clicks
+    tapOrHold(this.element, (target) => {
+      const number = +(target.closest<HTMLElement>('[data-ndi-rx]')?.dataset.ndiRx ?? 0);
+      if (!number || !ndi.online || !target.closest('[data-ndi-test]')) return null;
+      return heldTestKey({ name: `ndi/rx${number}/test`, route: '/api/ndi', body: (on, holder) => ({ test: { rx: number, on, holder } }), answered: () => { void ndi.poll(); } });
+    });
     this.element.addEventListener('click', (clickEvent) => this.click(clickEvent));
     this.element.addEventListener('keydown', (keyEvent) => { if ((keyEvent.key === 'Enter' || keyEvent.key === ' ') && (keyEvent.target as HTMLElement).matches('[role="button"]')) this.click(keyEvent); });
     registerApiHover((hovered) => this.apiOf(hovered));
