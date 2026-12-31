@@ -41,6 +41,7 @@
 //!
 //! The Tap keeps the settings in ndi.json beside the log.
 
+mod clerk;
 mod fifo;
 mod meta;
 pub mod ndi;

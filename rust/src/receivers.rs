@@ -10,19 +10,25 @@
 //! Each receiver is advertised on the NDI Discovery Server, when one is configured. An NDI control tool can then
 //! connect it: the new source goes into SOURCE and RECEIVE goes on, as a pick on the face does. A disconnect from the
 //! tool is NO SOURCE (NDI.WBSps.ca#8).
+//!
+//! The opener thread (ndi-rx-<n>-open: clerk.rs) makes the NDI receiver and the flow, and saves, so that a pass opens no file
+//! (WardBeckSystems/WBSps.ca-Site-building-tools#64).
 
 use crate::fifo::Fifo;
-use crate::{ndi, receiver_flow_id, receiver_label, state, store, ReceiverState};
-use std::sync::{Arc, Once};
+use crate::clerk::{Exchange, ReceiverClerk};
+use crate::{ndi, receiver_flow_id, receiver_label, state, ReceiverState};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
-use wbs_rackio::{lock, peaks_at_rate, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
+use wbs_rackio::block_loop::Every;
+use wbs_rackio::opener::Opener;
+use wbs_rackio::{hold_peak, lock, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
 /// Gives the MXL flow of receiver `index` (0 … 3) at `channel_count` channels and `rate` hertz. It makes a new flow
-/// when the width or the rate changes, and closes the old flow.
+/// when the width or the rate changes; the clerk closes the old one when the thread has given it back.
 ///
 /// Why: an MXL flow has a fixed width and rate. The receiver's flow must follow the NDI source's audio.
-fn receiver_flow(index: usize, channel_count: usize, rate: u32) -> Arc<MxlFlow> {
+pub(crate) fn receiver_flow(index: usize, channel_count: usize, rate: u32) -> Arc<MxlFlow> {
     {
         let rack = lock(state());
         if let Some(flow) = &rack.receivers[index].flow {
@@ -45,9 +51,8 @@ fn receiver_flow(index: usize, channel_count: usize, rate: u32) -> Arc<MxlFlow> 
     ));
     wbs_mxl::register_flow(flow.clone());
     let mut rack = lock(state());
-    if let Some(old) = rack.receivers[index].flow.replace(flow.clone()) {
-        old.close();
-    }
+    rack.receivers[index].flow = Some(flow.clone());
+    rack.receivers[index].peak.reserve(channel_count);
     rack.receivers[index].channels = channel_count;
     rack.receivers[index].rate = rate;
     flow
@@ -112,173 +117,324 @@ const TICK_MILLISECONDS: u32 = 5;
 ///
 /// Why: a receiver that is off and that nobody can see still cost 5 % of one core and thousands of wakes each second,
 /// four times over (Ward-Beck-Audio-Tap#38). `can_advertise` is asked only when there is no source.
-fn needs_receiver(source: &str, can_advertise: impl FnOnce() -> bool) -> bool {
+pub(crate) fn needs_receiver(source: &str, can_advertise: impl FnOnce() -> bool) -> bool {
     !source.is_empty() || can_advertise()
 }
 
-/// Runs receiver `index`: it connects to the NDI source and puts each audio frame into its buffer
-/// (fifo.rs). Each 5 milliseconds it writes the due samples from the buffer into the flow, on the TAI (International
-/// Atomic Time) clock (silence when the buffer is empty or no source is set).
+/// What a receiver does with its NDI source. Why: a test drives the receiver with a source of its own, with no NDI runtime.
+pub(crate) trait Input: Send + 'static {
+    fn source_change(&self) -> Option<String>;
+    fn connect(&self, source: &str);
+    fn capture(&self, timeout_milliseconds: u32) -> Result<Option<ndi::Frame>, ndi::Lost>;
+    fn advertise(&mut self) -> bool;
+    fn connections(&self) -> i32;
+    fn set_tally(&self, tally: ndi::Tally) -> bool;
+}
+
+impl Input for ndi::Receiver {
+    fn source_change(&self) -> Option<String> {
+        ndi::Receiver::source_change(self)
+    }
+    fn connect(&self, source: &str) {
+        ndi::Receiver::connect(self, source);
+    }
+    fn capture(&self, timeout_milliseconds: u32) -> Result<Option<ndi::Frame>, ndi::Lost> {
+        ndi::Receiver::capture(self, timeout_milliseconds)
+    }
+    fn advertise(&mut self) -> bool {
+        ndi::Receiver::advertise(self)
+    }
+    fn connections(&self) -> i32 {
+        ndi::Receiver::connections(self)
+    }
+    fn set_tally(&self, tally: ndi::Tally) -> bool {
+        ndi::Receiver::set_tally(self, tally)
+    }
+}
+
+/// Makes the NDI receiver of `source`, seen on the network as `name`, or gives the reason why not.
+fn open_ndi_receiver(source: &str, name: &str) -> Result<ndi::Receiver, String> {
+    ndi::runtime()?;
+    ndi::Receiver::new(source, name).ok_or_else(|| format!("could not receive \"{source}\""))
+}
+
+/// The flow of a receiver with the buffers of its width and rate. The clerk makes it.
+pub(crate) struct Output {
+    pub(crate) flow: Arc<MxlFlow>,
+    fifo: Fifo,
+    /// The block that goes into the flow, kept from block to block.
+    samples: Vec<Vec<f64>>,
+}
+
+impl Output {
+    pub(crate) fn new(flow: Arc<MxlFlow>) -> Output {
+        let samples = (0..flow.channel_count).map(|_| Vec::with_capacity(MAXIMUM_BLOCK)).collect();
+        Output { fifo: Fifo::new(flow.channel_count, flow.sample_rate), flow, samples }
+    }
+}
+
+/// The clocks of a receiver: the monotonic one and the media clock. A test gives its own.
+#[derive(Clone, Copy)]
+struct Clocks {
+    now: fn() -> Instant,
+    media_now: fn(u32) -> u64,
+}
+
+/// What the thread of a receiver keeps from one pass to the next.
+///
+/// Why: `pass` does one step and comes back, so a test can drive the receiver one pass at a time.
+struct Taker<Source> {
+    index: usize,
+    clocks: Clocks,
+    output: Output,
+    writer: ClockedWriter,
+    /// The slips of the earlier buffers and writers of this thread (a format change makes new ones).
+    slips_before: u64,
+    receiver: Option<Source>,
+    /// The source that the NDI receiver is set to ("": none, or RECEIVE is off).
+    joined: String,
+    /// The tally that went upstream on this receiver (None: not sent yet; a new receiver sends again).
+    sent: Option<ndi::Tally>,
+    /// The width and the rate that the clerk was asked for.
+    asked_format: Option<(usize, u32)>,
+    quiet: Instant,
+    counts: Every,
+    /// Each second the clerk looks if the receiver is needed.
+    looks: Every,
+    opener: Opener,
+    exchange: Arc<Mutex<Exchange<Source>>>,
+}
+
+impl<Source: Input> Taker<Source> {
+    /// Makes the receiver of slot `index` with its flow: silence at 48 kHz stereo until a source sets its width and rate.
+    fn new(index: usize, clocks: Clocks, opener: Opener, exchange: &Arc<Mutex<Exchange<Source>>>) -> Self {
+        let (channel_count, rate) = {
+            let rack = lock(state());
+            let receiver = &rack.receivers[index];
+            (receiver.channels.max(2), if receiver.rate == 0 { 48000 } else { receiver.rate })
+        };
+        let mut counts = Every::new(Duration::from_millis(500));
+        counts.due((clocks.now)()); // the first count comes after 500 milliseconds
+        Taker {
+            index,
+            clocks,
+            output: Output::new(receiver_flow(index, channel_count, rate)),
+            writer: ClockedWriter::default(),
+            slips_before: 0,
+            receiver: None,
+            joined: String::with_capacity(256),
+            sent: None,
+            asked_format: None,
+            quiet: (clocks.now)(),
+            counts,
+            looks: Every::new(Duration::from_secs(1)),
+            opener,
+            exchange: exchange.clone(),
+        }
+    }
+
+    /// Does one pass. Gives the time to wait before the next one. With a receiver, the wait is in its capture.
+    fn pass(&mut self) -> Duration {
+        self.follow_source();
+        self.meet_clerk();
+        let wait = if self.receiver.is_some() { Duration::ZERO } else { wbs_rackio::pace::MIXER_REST };
+        match self.capture() {
+            Some(audio) => self.take_audio(&audio),
+            None => self.let_peaks_fall(),
+        }
+        self.write_due();
+        self.count();
+        self.opener.meet(|_, opened| Some(opened)); // wakes the clerk when there is work for it
+        wait
+    }
+
+    /// Takes the source of the state, or the one that a control tool set inside the SDK (Software Development Kit) into SOURCE and RECEIVE.
+    fn follow_source(&mut self) {
+        let change = self.receiver.as_ref().and_then(Input::source_change).filter(|name| *name != self.joined);
+        let is_changed = {
+            let mut rack = lock(state());
+            let settings = &mut rack.receivers[self.index];
+            if let Some(name) = &change {
+                take_source(settings, name);
+            }
+            let wanted = if settings.enable { settings.source.as_str() } else { "" };
+            let is_changed = wanted != self.joined || change.is_some();
+            if is_changed {
+                self.joined.clear();
+                self.joined.push_str(wanted);
+                forget_source(settings);
+            }
+            is_changed
+        };
+        if !is_changed {
+            return;
+        }
+        // A control tool's change is already made in the SDK.
+        if let Some(connected) = self.receiver.as_ref().filter(|_| change.as_ref() != Some(&self.joined)) {
+            connected.connect(&self.joined);
+        }
+        {
+            let mut exchange = lock(&self.exchange);
+            exchange.joined.clone_from(&self.joined);
+            exchange.is_from_a_tool |= change.is_some();
+        }
+        self.looks.now();
+        // The new source starts with an empty buffer and no slips.
+        self.output.fifo.clear();
+        self.writer = ClockedWriter::default();
+        self.slips_before = 0;
+    }
+
+    /// Takes what the clerk made, and gives it what is needed no more.
+    fn meet_clerk(&mut self) {
+        let mut exchange = lock(&self.exchange);
+        if let Some((source, made)) = exchange.made.take() {
+            if source != self.joined {
+                made.connect(&self.joined); // the source changed meanwhile
+            }
+            self.receiver = Some(made);
+            self.sent = None;
+        }
+        if let Some(output) = exchange.output.take() {
+            let old = std::mem::replace(&mut self.output, output);
+            self.slips_before += self.writer.slips + old.fifo.underruns + old.fifo.overruns;
+            self.writer = ClockedWriter::default();
+            self.asked_format = None;
+            exchange.old_outputs.push(old);
+            self.opener.ask();
+        }
+        if self.looks.due((self.clocks.now)()) {
+            if self.joined.is_empty() && !exchange.can_advertise {
+                exchange.gone.extend(self.receiver.take());
+            }
+            self.opener.ask();
+        }
+        exchange.has_receiver = self.receiver.is_some();
+    }
+
+    /// Waits for the next frame of the source, at most `TICK_MILLISECONDS`.
+    fn capture(&mut self) -> Option<ndi::Audio> {
+        match self.receiver.as_ref()?.capture(TICK_MILLISECONDS) {
+            Ok(Some(ndi::Frame::Audio(audio))) => Some(audio),
+            Ok(Some(ndi::Frame::Meta(xml))) => {
+                // The source's identity comes once on each connect (meta.rs, NDI.WBSps.ca#5).
+                if let Some(identity) = crate::meta::parse(&xml) {
+                    lock(state()).receivers[self.index].sender = Some(identity);
+                }
+                None
+            }
+            Ok(None) => None,
+            Err(ndi::Lost) => {
+                let mut exchange = lock(&self.exchange);
+                exchange.gone.extend(self.receiver.take());
+                (exchange.has_receiver, exchange.is_lost) = (false, true);
+                self.opener.ask();
+                None
+            }
+        }
+    }
+
+    /// Puts one frame into the buffer. A frame of another width or rate asks the clerk for a flow like it; the frames until
+    /// that is there are not heard, and the flow goes on with silence.
+    fn take_audio(&mut self, audio: &ndi::Audio) {
+        let channel_count = audio.channels.len().min(MAXIMUM_CHANNELS);
+        let Output { flow, fifo, .. } = &mut self.output;
+        self.quiet = (self.clocks.now)();
+        if channel_count != flow.channel_count || audio.rate != flow.sample_rate {
+            let format = Some((channel_count, audio.rate));
+            if self.asked_format != format {
+                self.asked_format = format;
+                lock(&self.exchange).format = format;
+                self.opener.ask();
+            }
+            fifo.clear();
+            return;
+        }
+        fifo.push(&audio.channels[..channel_count]);
+        let waiting = fifo.sample_count() as f64 * 1000.0 / flow.sample_rate as f64;
+        let mut rack = lock(state());
+        let receiver = &mut rack.receivers[self.index];
+        if let Some(measured) = audio_latency(audio.timestamp, SystemTime::now(), waiting) {
+            let smoothed = &mut receiver.audio_latency_milliseconds;
+            *smoothed = Some(smoothed.map_or(measured, |before| before + (measured - before) / 64.0));
+        }
+        receiver.peak.resize(channel_count, 0.0);
+        for (held_peak, channel) in receiver.peak.iter_mut().zip(&audio.channels) {
+            hold_peak(held_peak, channel.iter().map(|sample| *sample as f32), channel.len(), audio.rate);
+        }
+        receiver.last = Some(self.quiet);
+    }
+
+    /// No audio came: the held peaks fall.
+    fn let_peaks_fall(&mut self) {
+        let now = (self.clocks.now)();
+        if now.saturating_duration_since(self.quiet) < Duration::from_millis(20) {
+            return;
+        }
+        self.quiet = now;
+        for peak in lock(state()).receivers[self.index].peak.iter_mut() {
+            *peak *= 0.9;
+        }
+    }
+
+    /// The pacing: writes the samples that are due on the clock, from the buffer.
+    fn write_due(&mut self) {
+        let Output { flow, fifo, samples } = &mut self.output;
+        let now = (self.clocks.media_now)(flow.sample_rate);
+        let due = self.writer.due(now, flow.sample_rate).min(MAXIMUM_BLOCK);
+        if due < (flow.sample_rate * TICK_MILLISECONDS / 1000) as usize {
+            return;
+        }
+        fifo.take_into(due, samples);
+        self.writer.write_at(flow, now, samples);
+        let mut rack = lock(state());
+        rack.receivers[self.index].slips = self.slips_before + self.writer.slips + fifo.underruns + fifo.overruns;
+        rack.receivers[self.index].buffer_milliseconds = (fifo.sample_count() as f64 * 1000.0 / flow.sample_rate as f64).round() as u32;
+    }
+
+    /// Each 500 milliseconds: the tally goes upstream, and the connections and the advertising into the state.
+    fn count(&mut self) {
+        if !self.counts.due((self.clocks.now)()) {
+            return;
+        }
+        let want = lock(state()).receivers[self.index].tally;
+        // The SDK keeps the tally and sends it again on each connect, so only a change goes out.
+        if let Some(connected) = self.receiver.as_ref().filter(|_| self.sent != Some(want)) {
+            connected.set_tally(want);
+            self.sent = Some(want);
+        }
+        let connections = self.receiver.as_ref().map_or(0, Input::connections);
+        // Tried again until it succeeds: a runtime or a discovery server can come later. Only with the advertiser that the
+        // clerk made: to make one can wait.
+        let can_advertise = lock(&self.exchange).can_advertise;
+        let advertised = can_advertise && self.receiver.as_mut().is_some_and(Input::advertise);
+        let mut rack = lock(state());
+        rack.receivers[self.index].connections = connections;
+        rack.receivers[self.index].advertised = advertised;
+    }
+}
+
+/// Runs receiver `index`: it takes the audio frames of the NDI source into its buffer (fifo.rs). Each 5 milliseconds it
+/// writes the due samples from the buffer into the flow, on the TAI (International Atomic Time) clock (silence when the
+/// buffer is empty or no source is set).
 ///
 /// Why: the router and the meters read the flow on the clock. The flow must move also without a source, and the
 /// network's jitter must not reach the ring (NDI.WBSps.ca#2).
 fn worker(index: usize) {
-    // The flow is always there for the router: silence at 48 kHz stereo until a source sets its width and rate.
-    let (channel_count, rate) = {
-        let rack = lock(state());
-        let receiver = &rack.receivers[index];
-        (receiver.channels.max(2), if receiver.rate == 0 { 48000 } else { receiver.rate })
-    };
-    let mut flow = receiver_flow(index, channel_count, rate);
-    let mut fifo = Fifo::new(flow.channel_count, flow.sample_rate);
-    let mut writer = ClockedWriter::default();
-    // The slips of the earlier buffers and writers of this thread (a format change makes new ones).
-    let mut slips_before = 0u64;
-    let mut receiver: Option<ndi::Receiver> = None;
-    // The source that the NDI receiver is set to ("": none, or RECEIVE is off).
-    let mut joined = String::new();
-    // The tally that went upstream on this receiver (None: not sent yet; a new receiver sends again).
-    let mut sent: Option<ndi::Tally> = None;
-    let mut quiet = Instant::now();
-    let mut counted = Instant::now();
-    let mut tries = Instant::now() - Duration::from_secs(10);
+    let exchange = Arc::new(Mutex::new(Exchange::new()));
+    let clerk = ReceiverClerk::new(index, &exchange, open_ndi_receiver, ndi::can_advertise, Instant::now);
+    let opener = Opener::start(&format!("ndi-rx-{}-open", index + 1), 0, clerk);
+    wbs_rackio::real_time::declare_audio_thread();
+    let mut taker = Taker::new(index, Clocks { now: Instant::now, media_now }, opener, &exchange);
     loop {
-        // A control tool changed the source inside the SDK: take it into SOURCE and RECEIVE.
-        let change = receiver.as_ref().and_then(ndi::Receiver::source_change).filter(|name| *name != joined);
-        if let Some(name) = &change {
-            wbs_log::information("ndi", &format!("NDI RX {}: a control tool set the source to \"{name}\"", index + 1));
-            take_source(&mut lock(state()).receivers[index], name);
-            // The save waits for the disk, which can take 1 s: this thread must go on writing the flow.
-            std::thread::spawn(store::save);
-        }
-        let wanted = {
-            let rack = lock(state());
-            let settings = &rack.receivers[index];
-            if settings.enable { settings.source.clone() } else { String::new() }
-        };
-        if wanted != joined || change.is_some() {
-            // A control tool's change is already made in the SDK.
-            if let Some(connected) = receiver.as_ref().filter(|_| change.as_ref() != Some(&wanted)) {
-                connected.connect(&wanted);
-            }
-            joined = wanted;
-            tries = Instant::now() - Duration::from_secs(10);
-            // The new source starts with an empty buffer and no slips.
-            forget_source(&mut lock(state()).receivers[index]);
-            fifo = Fifo::new(flow.channel_count, flow.sample_rate);
-            writer = ClockedWriter::default();
-            slips_before = 0;
-            if !joined.is_empty() {
-                wbs_log::information("ndi", &format!("NDI RX {}: receiving NDI \"{joined}\" into {}", index + 1, receiver_flow_id(index + 1)));
-            }
-        }
-        // Each second, and at once after a change: the receiver is made when it is needed and let go when it is not.
-        let due = tries.elapsed() >= Duration::from_secs(1);
-        if due && receiver.is_some() && !needs_receiver(&joined, ndi::can_advertise) {
-            tries = Instant::now();
-            receiver = None;
-            sent = None;
-        }
-        if receiver.is_none() && due && needs_receiver(&joined, ndi::can_advertise) {
-            tries = Instant::now();
-            let failure = match ndi::runtime() {
-                Err(load_error) => Some(load_error),
-                Ok(_) => match ndi::Receiver::new(&joined, &format!("WBS NDI RX {}", index + 1)) {
-                    Some(mut made) => {
-                        made.advertise();
-                        receiver = Some(made);
-                        sent = None;
-                        None
-                    }
-                    None => Some(format!("could not receive \"{joined}\"")),
-                },
-            };
-            // Without a source, a missing receiver is not an error of this slot.
-            if !joined.is_empty() {
-                lock(state()).receivers[index].error = failure.unwrap_or_default();
-            }
-        }
-        let got = match &receiver {
-            Some(connected) => match connected.capture(TICK_MILLISECONDS) {
-                Ok(Some(ndi::Frame::Audio(audio))) => Some(audio),
-                Ok(Some(ndi::Frame::Meta(xml))) => {
-                    // The source's identity comes once on each connect (meta.rs, NDI.WBSps.ca#5).
-                    if let Some(identity) = crate::meta::parse(&xml) {
-                        lock(state()).receivers[index].sender = Some(identity);
-                    }
-                    None
-                }
-                Ok(None) => None,
-                Err(ndi::Lost) => {
-                    lock(state()).receivers[index].error = format!("\"{joined}\": connection lost");
-                    receiver = None;
-                    None
-                }
-            },
-            None => {
-                // No receiver: only the flow's silence is due, at the pace of a resting mixer.
-                std::thread::sleep(wbs_rackio::pace::MIXER_REST);
-                None
-            }
-        };
-        if let Some(audio) = got {
-            let channel_count = audio.channels.len().min(MAXIMUM_CHANNELS);
-            if channel_count != flow.channel_count || audio.rate != flow.sample_rate {
-                flow = receiver_flow(index, channel_count, audio.rate);
-                slips_before += writer.slips + fifo.underruns + fifo.overruns;
-                fifo = Fifo::new(channel_count, audio.rate);
-                writer = ClockedWriter::default();
-            }
-            fifo.push(&audio.channels[..channel_count]);
-            let single_precision: Vec<Vec<f32>> =
-                audio.channels.iter().take(channel_count).map(|channel| channel.iter().map(|sample| *sample as f32).collect()).collect();
-            let waiting = fifo.sample_count() as f64 * 1000.0 / flow.sample_rate as f64;
-            let mut rack = lock(state());
-            if let Some(measured) = audio_latency(audio.timestamp, SystemTime::now(), waiting) {
-                let smoothed = &mut rack.receivers[index].audio_latency_milliseconds;
-                *smoothed = Some(smoothed.map_or(measured, |before| before + (measured - before) / 64.0));
-            }
-            peaks_at_rate(&single_precision, &mut rack.receivers[index].peak, audio.rate);
-            rack.receivers[index].last = Some(Instant::now());
-            quiet = Instant::now();
-        } else if quiet.elapsed() >= Duration::from_millis(20) {
-            // No audio came: the held peaks fall.
-            quiet = Instant::now();
-            let mut rack = lock(state());
-            for peak in rack.receivers[index].peak.iter_mut() {
-                *peak *= 0.9;
-            }
-        }
-        // The pacing loop: write the samples that are due on the clock, from the buffer.
-        let now = media_now(flow.sample_rate);
-        let due = writer.due(now, flow.sample_rate).min(MAXIMUM_BLOCK);
-        if due >= (flow.sample_rate * TICK_MILLISECONDS / 1000) as usize {
-            let channels = fifo.take(due);
-            writer.write_at(&flow, now, &channels);
-            let mut rack = lock(state());
-            rack.receivers[index].slips = slips_before + writer.slips + fifo.underruns + fifo.overruns;
-            rack.receivers[index].buffer_milliseconds = (fifo.sample_count() as f64 * 1000.0 / flow.sample_rate as f64).round() as u32;
-        }
-        if counted.elapsed() >= Duration::from_millis(500) {
-            counted = Instant::now();
-            let want = lock(state()).receivers[index].tally;
-            if let Some(connected) = &receiver {
-                // The SDK (Software Development Kit) keeps the tally and sends it again on each connect, so only a
-                // change goes out.
-                if sent != Some(want) {
-                    connected.set_tally(want);
-                    sent = Some(want);
-                }
-            }
-            let connections = receiver.as_ref().map_or(0, |connected| connected.connections());
-            // Tried again until it succeeds: a runtime or a discovery server can come later.
-            let advertised = receiver.as_mut().is_some_and(ndi::Receiver::advertise);
-            let mut rack = lock(state());
-            rack.receivers[index].connections = connections;
-            rack.receivers[index].advertised = advertised;
-        }
+        std::thread::sleep(taker.pass());
     }
 }
+
+/// The recorded blocks of a run, the proof that a warm pass allocates nothing, and what comes later.
+#[cfg(test)]
+#[path = "receiver_tests.rs"]
+pub(crate) mod receiver_tests;
 
 #[cfg(test)]
 mod tests {
