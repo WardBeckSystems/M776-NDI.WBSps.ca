@@ -379,7 +379,7 @@ pub fn runtime() -> Result<&'static Ndi, String> {
 pub fn load(force: bool) -> Result<&'static Ndi, String> {
     RUNTIME.get(force, || {
         let ndi = Ndi::open()?;
-        wbs_log::info("ndi", &format!("NDI runtime loaded: {}", ndi.path));
+        wbs_log::information("ndi", &format!("NDI runtime loaded: {}", ndi.path));
         Ok(ndi)
     })
 }

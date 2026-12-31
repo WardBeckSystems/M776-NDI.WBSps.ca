@@ -372,7 +372,7 @@ fn run_finder() {
 pub fn start() {
     store::load();
     if let Err(load_error) = ndi::runtime() {
-        wbs_log::info("ndi", &load_error);
+        wbs_log::information("ndi", &load_error);
     }
     run_finder();
     tally::publish_all();

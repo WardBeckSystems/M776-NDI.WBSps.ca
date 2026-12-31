@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wbs_rackio::block_loop::{BlockWorker, Every};
-use wbs_rackio::{lock, peaks_at_rate, Reader, MAX_BLOCK, MAX_CHANNELS};
+use wbs_rackio::{lock, peaks_at_rate, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS};
 
 /// Stops the thread of transmitter `index` (0 … 3) and starts a new one when the transmitter is on and has an input.
 ///
@@ -129,8 +129,8 @@ impl<Sender: Output> Transmitter<Sender> {
             return;
         }
         match Reader::open(&self.flow) {
-            Some(opened) if (1..=MAX_CHANNELS).contains(&opened.channels()) => self.take_flow(opened),
-            Some(opened) => lock(state()).transmitters[self.index].error = format!("INPUT: {} channels (1 … {MAX_CHANNELS})", opened.channels()),
+            Some(opened) if (1..=MAXIMUM_CHANNELS).contains(&opened.channels()) => self.take_flow(opened),
+            Some(opened) => lock(state()).transmitters[self.index].error = format!("INPUT: {} channels (1 … {MAXIMUM_CHANNELS})", opened.channels()),
             None => lock(state()).transmitters[self.index].error = format!("INPUT: {} not found", self.flow),
         }
     }
@@ -158,7 +158,7 @@ impl<Sender: Output> Transmitter<Sender> {
                 for element in crate::meta::sender_elements(self.index + 1, &self.name) {
                     made.add_connection_metadata(&element);
                 }
-                wbs_log::info("ndi", &format!("NDI TX {}: sending {} as NDI \"{}\"", self.index + 1, self.flow, self.name));
+                wbs_log::information("ndi", &format!("NDI TX {}: sending {} as NDI \"{}\"", self.index + 1, self.flow, self.name));
                 self.sender = Some(made);
                 true
             }
@@ -203,12 +203,12 @@ impl<Sender: Output> Transmitter<Sender> {
             self.reader = None;
             return Duration::ZERO;
         };
-        let ring_length = input.len().max(1);
+        let ring_length = input.ring_length().max(1);
         let mut available = (head + ring_length - self.cursor) % ring_length;
         // The thread fell behind by more than one block: it skips to the newest block, not a long burst.
-        if available > MAX_BLOCK {
-            self.cursor = (head + ring_length - MAX_BLOCK) % ring_length;
-            available = MAX_BLOCK;
+        if available > MAXIMUM_BLOCK {
+            self.cursor = (head + ring_length - MAXIMUM_BLOCK) % ring_length;
+            available = MAXIMUM_BLOCK;
         }
         if available == 0 {
             return Duration::from_millis(2);

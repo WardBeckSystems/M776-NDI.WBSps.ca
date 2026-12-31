@@ -16,7 +16,7 @@ use crate::{ndi, receiver_flow_id, receiver_label, state, store, ReceiverState};
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wbs_mxl::{engine, media_now, ClockedWriter, MxlFlow};
-use wbs_rackio::{lock, peaks_at_rate, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{lock, peaks_at_rate, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
 /// Gives the MXL flow of receiver `index` (0 … 3) at `channel_count` channels and `rate` hertz. It makes a new flow
 /// when the width or the rate changes, and closes the old flow.
@@ -33,13 +33,13 @@ fn receiver_flow(index: usize, channel_count: usize, rate: u32) -> Arc<MxlFlow> 
     }
     let mxl_engine = engine();
     let flow = Arc::new(MxlFlow::new(
-        &mxl_engine.shm_base_dir(),
+        &mxl_engine.shared_memory_base_folder(),
         &mxl_engine.domain_id(),
         &receiver_flow_id(index + 1),
         &receiver_label(index + 1),
         rate,
         channel_count,
-        rate as usize * RING_S,
+        rate as usize * RING_SECONDS,
         256,
         "rack",
     ));
@@ -146,7 +146,7 @@ fn worker(index: usize) {
         // A control tool changed the source inside the SDK: take it into SOURCE and RECEIVE.
         let change = receiver.as_ref().and_then(ndi::Receiver::source_change).filter(|name| *name != joined);
         if let Some(name) = &change {
-            wbs_log::info("ndi", &format!("NDI RX {}: a control tool set the source to \"{name}\"", index + 1));
+            wbs_log::information("ndi", &format!("NDI RX {}: a control tool set the source to \"{name}\"", index + 1));
             take_source(&mut lock(state()).receivers[index], name);
             // The save waits for the disk, which can take 1 s: this thread must go on writing the flow.
             std::thread::spawn(store::save);
@@ -169,7 +169,7 @@ fn worker(index: usize) {
             writer = ClockedWriter::default();
             slips_before = 0;
             if !joined.is_empty() {
-                wbs_log::info("ndi", &format!("NDI RX {}: receiving NDI \"{joined}\" into {}", index + 1, receiver_flow_id(index + 1)));
+                wbs_log::information("ndi", &format!("NDI RX {}: receiving NDI \"{joined}\" into {}", index + 1, receiver_flow_id(index + 1)));
             }
         }
         // Each second, and at once after a change: the receiver is made when it is needed and let go when it is not.
@@ -222,7 +222,7 @@ fn worker(index: usize) {
             }
         };
         if let Some(audio) = got {
-            let channel_count = audio.channels.len().min(MAX_CHANNELS);
+            let channel_count = audio.channels.len().min(MAXIMUM_CHANNELS);
             if channel_count != flow.channel_count || audio.rate != flow.sample_rate {
                 flow = receiver_flow(index, channel_count, audio.rate);
                 slips_before += writer.slips + fifo.underruns + fifo.overruns;
@@ -251,7 +251,7 @@ fn worker(index: usize) {
         }
         // The pacing loop: write the samples that are due on the clock, from the buffer.
         let now = media_now(flow.sample_rate);
-        let due = writer.due(now, flow.sample_rate).min(MAX_BLOCK);
+        let due = writer.due(now, flow.sample_rate).min(MAXIMUM_BLOCK);
         if due >= (flow.sample_rate * TICK_MILLISECONDS / 1000) as usize {
             let channels = fifo.take(due);
             writer.write_at(&flow, now, &channels);

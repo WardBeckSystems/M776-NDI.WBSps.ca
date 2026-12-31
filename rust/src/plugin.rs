@@ -5,7 +5,7 @@
 //! Why a separate file: the host contract (wbs_plugin) is one job, apart from the rack (lib.rs). The host calls
 //! `plug` once.
 
-use wbs_plugin::reply::{loads_obj, refused};
+use wbs_plugin::reply::{loads_object, refused};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The NDI plugin for the host.
@@ -33,7 +33,7 @@ impl Plugin for NdiPlugin {
     /// Why: an install without transmit rights must not send audio onto the network.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/ndi").then(|| {
-            let request = loads_obj(body)?;
+            let request = loads_object(body)?;
             if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::would_start(&request)) {
                 return Ok(refused(&why));
             }
@@ -124,17 +124,17 @@ pub(crate) fn transmitter_names(rack: &serde_json::Value) -> Vec<&str> {
 ///
 /// Why: IS-07, IS-12, the API (Application Programming Interface) card and LOGIC read and write the rack through these
 /// parameters.
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     const MODULE: &str = "ndi";
     const ENDPOINT: &str = "/api/ndi";
     let mut parameters = Vec::new();
     for number in 1..=crate::SLOTS {
         let index = number - 1;
-        parameters.push(Param::boolean(MODULE, format!("ndi/tx{number}/enable"), format!("NDI TX {number} · SEND")).read(ENDPOINT, format!("/tx/{index}/enable")).write(ENDPOINT, format!(r#"{{"tx": {{"n": {number}, "enable": $v}}}}"#)).on_air());
-        parameters.push(Param::text(MODULE, format!("ndi/tx{number}/src"), format!("NDI TX {number} · INPUT")).read(ENDPOINT, format!("/tx/{index}/src")).write(ENDPOINT, format!(r#"{{"tx": {{"n": {number}, "src": $v}}}}"#)).on_air());
-        parameters.push(Param::boolean(MODULE, format!("ndi/rx{number}/enable"), format!("NDI RX {number} · RECEIVE")).read(ENDPOINT, format!("/rx/{index}/enable")).write(ENDPOINT, format!(r#"{{"rx": {{"n": {number}, "enable": $v}}}}"#)));
-        parameters.push(Param::text(MODULE, format!("ndi/rx{number}/source"), format!("NDI RX {number} · SOURCE")).read(ENDPOINT, format!("/rx/{index}/source")).write(ENDPOINT, format!(r#"{{"rx": {{"n": {number}, "source": $v}}}}"#)));
+        parameters.push(Parameter::boolean(MODULE, format!("ndi/tx{number}/enable"), format!("NDI TX {number} · SEND")).read(ENDPOINT, format!("/tx/{index}/enable")).write(ENDPOINT, format!(r#"{{"tx": {{"n": {number}, "enable": $v}}}}"#)).on_air());
+        parameters.push(Parameter::text(MODULE, format!("ndi/tx{number}/src"), format!("NDI TX {number} · INPUT")).read(ENDPOINT, format!("/tx/{index}/src")).write(ENDPOINT, format!(r#"{{"tx": {{"n": {number}, "src": $v}}}}"#)).on_air());
+        parameters.push(Parameter::boolean(MODULE, format!("ndi/rx{number}/enable"), format!("NDI RX {number} · RECEIVE")).read(ENDPOINT, format!("/rx/{index}/enable")).write(ENDPOINT, format!(r#"{{"rx": {{"n": {number}, "enable": $v}}}}"#)));
+        parameters.push(Parameter::text(MODULE, format!("ndi/rx{number}/source"), format!("NDI RX {number} · SOURCE")).read(ENDPOINT, format!("/rx/{index}/source")).write(ENDPOINT, format!(r#"{{"rx": {{"n": {number}, "source": $v}}}}"#)));
     }
     parameters
 }
