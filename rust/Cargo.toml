@@ -12,18 +12,18 @@ publish = false
 libloading = "0.8"
 serde_json = { version = "1", features = ["preserve_order"] }
 ureq = { version = "2", default-features = false }
-wbs-common = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
-wbs-log = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
-wbs-mxl = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
-wbs-nmos-model = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
-wbs-plugin = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
-wbs-rackio = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
-wbs-sdp = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
-wbs-tally = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
+wbs-common = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
+wbs-log = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
+wbs-mxl = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
+wbs-nmos-model = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
+wbs-plugin = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
+wbs-rackio = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
+wbs-sdp = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
+wbs-tally = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
 
 [dev-dependencies]
-wbs-pass-proof = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
+wbs-pass-proof = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
 tiny_http = "0.12"
 
 [build-dependencies]
-wbs-plugin-build = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
+wbs-plugin-build = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "22fc94a9d15fe34ccf53893dddd77ddb779d3157" }
