@@ -30,6 +30,7 @@ import { dotName, twoLines, setDotAlarm } from '../../src/views/xtm/lib/dot-name
 import { openDotMenu, dotMenuOpenFrom, closeDotMenu, type DotChoice } from '../../src/views/xtm/lib/dot-select';
 import { openDotKeyboard } from '../../src/views/xtm/lib/dot-keyboard';
 import { racks } from '../../src/audio/engine/racks';
+import { heldPick, pickWindow } from '../../src/modules/flow-options';
 import { Pod22Rack8 } from '../../src/meters/pod22';
 import { ndi, type NdiTransmitter, type NdiReceiver } from './ndi';
 import { escapeMarkup } from '../../src/core/escape-markup';
@@ -60,7 +61,9 @@ const bars = (id: string, channels: number): string => {
 function transmitterHtml(transmitter: NdiTransmitter): string {
   const on = ndi.online, runtimeLoaded = ndi.rack.runtime.loaded;
   const idle = on ? '' : ' ir-idle';
-  const inName = !on ? 'NO TAP' : transmitter.src ? transmitter.src_label || transmitter.src : 'NO INPUT';
+  // A flow that is gone stays picked: its name and GONE, never its id (src/modules/flow-options.ts, XTM (Ward-Beck XTM console) issue 444).
+  const picked = pickWindow(transmitter.src, transmitter.src_label, COLUMNS, 2);
+  const inName = !on ? 'NO TAP' : transmitter.src ? picked.text : 'NO INPUT';
   const lampTitle = !transmitter.enable ? 'not sending' : transmitter.sending ? `sending ${transmitter.channels} ch at ${transmitter.rate / 1000} kHz to ${transmitter.connections} receiver${transmitter.connections === 1 ? '' : 's'}` : transmitter.error || 'waiting for its input';
   return `<section class="wbs-mod ir-mod ndi-mod ndi-tx" data-ndi-tx="${transmitter.n}" aria-label="NDI transmitter ${transmitter.n}">
     <div class="wbs-mod-top"><span>WBS</span><i class="wbs-screw"></i><span>M776</span></div>
@@ -68,7 +71,7 @@ function transmitterHtml(transmitter: NdiTransmitter): string {
       <span class="ndi-screen" data-ndi-name role="button" tabindex="0" title="${escapeMarkup(`${transmitter.name}: its name on the network, click to type`)}">${two(transmitter.name, 'yellow')}</span>
     </div>
     <div class="wbs-mod-grp${idle}" data-title="INPUT">
-      <span class="ndi-screen" data-ndi-src role="button" tabindex="0" title="${escapeMarkup(transmitter.src ? `${transmitter.src_label || transmitter.src} (${transmitter.src}): click to pick the flow to send` : 'Pick the MXL flow to send')}">${two(inName, transmitter.sending ? 'green' : 'red')}</span>
+      <span class="ndi-screen" data-ndi-src data-flow-pick="${escapeMarkup(transmitter.src)}" role="button" tabindex="0" title="${escapeMarkup(transmitter.src ? `${picked.title}: click to pick the flow to send` : 'Pick the MXL flow to send')}">${two(inName, transmitter.sending ? 'green' : 'red')}</span>
     </div>
     <div class="wbs-mod-grp${idle}">
       <div class="ndi-row"><i class="ndi-lamp${transmitter.sending ? ' lit' : transmitter.enable && transmitter.error ? ' bad' : ''}" title="${escapeMarkup(lampTitle)}"></i>
@@ -161,6 +164,8 @@ export class NdiView {
     ndi.onLevels(() => this.levels());
     ndi.watch(this.element);
     racks.watch(this.element); // The INPUT list needs the MXL flows.
+    // a flow that goes or returns: the INPUT screen says GONE, or its name again
+    racks.onChange(() => this.render());
     this.render();
     // the held TEST of a receiver's tally (XTM issue 449), before the click code: `tapOrHold` stops its clicks
     tapOrHold(this.element, (target) => {
@@ -216,7 +221,7 @@ export class NdiView {
         const choices: DotChoice[] = [{ value: '', label: 'NO INPUT' }, ...racks.flows
           .filter((flow) => !flow.id.startsWith('wbs-ndi-rx'))
           .map((flow) => ({ value: flow.id, label: `${flow.label || flow.id}${flow.channels ? ` (${flow.channels})` : ''}`, title: `${flow.id} · ${flow.rate / 1000} kHz` }))];
-        openDotMenu(inputScreen, choices, transmitter.src, (flowId) => ndi.set({ tx: { n: number, src: flowId, enable: flowId ? true : transmitter.enable } }), undefined, `NDI OUT ${number} input`);
+        openDotMenu(inputScreen, heldPick('ndi-out', choices, transmitter.src, transmitter.src_label), transmitter.src, (flowId) => ndi.set({ tx: { n: number, src: flowId, enable: flowId ? true : transmitter.enable } }), undefined, `NDI OUT ${number} input`);
       }
       return;
     }
