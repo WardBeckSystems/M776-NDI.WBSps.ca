@@ -30,6 +30,8 @@ export interface NdiReceiver {
   video?: NdiVideo;
   /** The audio in the receiver's buffer, in milliseconds (20 … 140; it changes all the time). */
   buffer_ms: number;
+  /** The receiver is under a held TEST and sends PROGRAM to its source (WardBeckSystems/XTM.WBSps.ca#449). A Tap from before it gives none. */
+  test?: boolean;
 }
 /** One receiver's video, as GET /api/ndi gives it in `.rx[n].video`. Why: the face draws the VIDEO key, lamp and screen. */
 export interface NdiVideo { enable: boolean; present: boolean; flow: string; width: number; height: number; delay_milliseconds: number; error: string }

@@ -31,6 +31,43 @@ pub(crate) fn json(tally: Tally) -> Value {
     json!({"program": tally.on_program, "preview": tally.on_preview})
 }
 
+/// The receivers under a held TEST, by their number as text. Why: a TEST ends by itself, and a restart ends it
+/// (wbs_tally::holds, XTM (Ward-Beck XTM console) issue WardBeckSystems/XTM.WBSps.ca#449).
+static TESTS: Mutex<Option<wbs_tally::holds::Holds>> = Mutex::new(None);
+
+/// The name of each receiver in the holds. Why: the receiver's thread asks each 500 milliseconds, and its warm pass
+/// must not allocate, so the name is not made each time.
+const TEST_KEYS: [&str; SLOTS] = ["1", "2", "3", "4"];
+
+/// Holds or releases the TEST of receiver `number` (1 … 4) for `holder` ("" for LOGIC and the control protocols).
+///
+/// Why: one press proves that the source sees its tally. The page repeats the hold each second.
+pub(crate) fn hold_test(number: usize, holder: &str, on: bool) {
+    let (mut tests, now) = (lock(&TESTS), std::time::Instant::now());
+    let holds = tests.get_or_insert_with(Default::default);
+    let Some(key) = number.checked_sub(1).and_then(|index| TEST_KEYS.get(index)) else { return };
+    if on {
+        holds.hold(key, holder, now, wbs_tally::holds::lasts_for(holder));
+    } else {
+        holds.release(key, holder, now);
+    }
+}
+
+/// Tells if receiver `number` (1 … 4) is under TEST now; the holds that have passed end here.
+pub(crate) fn tested(number: usize) -> bool {
+    let mut tests = lock(&TESTS);
+    let Some(holds) = tests.as_mut() else { return false };
+    holds.settle(std::time::Instant::now());
+    number.checked_sub(1).and_then(|index| TEST_KEYS.get(index)).is_some_and(|key| holds.active(key))
+}
+
+/// Gives the tally that a receiver sends upstream: its real tally, with PROGRAM added while it is under TEST.
+///
+/// Why: a test never takes a tally away, and the real tally is back at the release.
+pub(crate) fn sent(real: Tally, tested: bool) -> Tally {
+    Tally { on_program: real.on_program || tested, on_preview: real.on_preview }
+}
+
 /// The flows whose program/<flow> tally this rack last set true. Why: a flow that leaves program must go false.
 static ON_PROGRAM: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
@@ -147,6 +184,21 @@ mod tests {
     use super::*;
 
     /// Checks the tally JSON shape of GET /api/ndi.
+    /// A held TEST adds PROGRAM to what the receiver sends; the release gives the real tally back (XTM issue 449).
+    #[test]
+    fn a_test_adds_program_and_ends() {
+        let preview = Tally { on_program: false, on_preview: true };
+        assert_eq!(sent(preview, false), preview);
+        assert_eq!(sent(preview, true), Tally { on_program: true, on_preview: true });
+        assert!(!tested(3));
+        hold_test(3, "window-1", true);
+        assert!(tested(3) && !tested(2));
+        hold_test(3, "window-1", false);
+        assert!(tested(3), "a short press shows for half a second");
+        std::thread::sleep(wbs_tally::holds::SHOWN_AT_LEAST + Duration::from_millis(30));
+        assert!(!tested(3));
+    }
+
     #[test]
     fn tally_json_shape() {
         assert_eq!(json(Tally { on_program: true, on_preview: false }), json!({"program": true, "preview": false}));

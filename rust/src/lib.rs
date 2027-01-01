@@ -33,6 +33,9 @@
 //!   (`tx[n].tally {program, preview}`: what the transmitter's receivers say; `rx[n].tally`: what the receiver sends
 //!   up; `rx[n].sender {device_id, tx}`: the Ward-Beck identity of the source, null for a sender of another maker;
 //!   `rx[n].advertised`: NDI control tools can see and connect the receiver)
+//!   `rx[n].test`: the receiver is under a held TEST and sends PROGRAM (XTM issue 449)
+//! - POST /api/ndi: {"test": {"rx": 1, "on": true, "holder": "window-7c1f"}}: a held TEST. The page repeats it each
+//!   second; without a repeat it ends after 3 seconds (10 seconds with no holder).
 //! - POST /api/ndi: {"tx": {"n": 1, "enable": true, "src": "<flow id>", "name": "WBS NDI 1"}}
 //! - POST /api/ndi: {"rx": {"n": 1, "enable": true, "source": "<NDI source name>", "video": true}}
 //! - POST /api/ndi: {"video_gateway": "http://127.0.0.1:8240"} ("": no gateway). GET gives it as
@@ -208,7 +211,7 @@ pub fn status() -> Value {
         json!({
             "n": index + 1, "enable": receiver.enable, "source": receiver.source, "flow": receiver_flow_id(index + 1),
             "label": receiver_label(index + 1), "channels": receiver.channels, "rate": receiver.rate, "connections": receiver.connections, "age_s": age,
-            "slips": receiver.slips, "buffer_ms": receiver.buffer_milliseconds, "receiving": receiver.enable && (0.0..1.0).contains(&age), "dbfs": decibels_full_scale(&receiver.peak), "error": receiver.error, "tally": tally::json(receiver.tally),
+            "slips": receiver.slips, "buffer_ms": receiver.buffer_milliseconds, "receiving": receiver.enable && (0.0..1.0).contains(&age), "dbfs": decibels_full_scale(&receiver.peak), "error": receiver.error, "tally": tally::json(receiver.tally), "test": tally::tested(index + 1),
             "advertised": receiver.advertised,
             "video": receiver.video.json(),
             "sender": receiver.sender.as_ref().map(|sender| json!({"device_id": sender.device_id, "tx": sender.transmitter})),
@@ -268,6 +271,16 @@ pub fn would_start(body: &Map<String, Value>) -> bool {
 /// receiver's source in receivers.rs). It starts a transmitter's thread again only when a setting that the thread
 /// uses changes.
 pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
+    if let Some(test) = body.get("test").and_then(Value::as_object) {
+        // a held TEST of one receiver: {"test": {"rx": 1, "on": true, "holder": "window-7c1f"}} (XTM issue 449)
+        let number = test.get("rx").and_then(Value::as_u64).filter(|number| (1..=SLOTS as u64).contains(number)).ok_or(format!("test: rx is 1 … {SLOTS}"))? as usize;
+        let on = test.get("on").and_then(Value::as_bool).ok_or("test: on is true or false")?;
+        let holder = test.get("holder").and_then(Value::as_str).unwrap_or(wbs_tally::holds::NOBODY);
+        if holder.len() > 64 {
+            return Err("test: holder has at most 64 characters".into());
+        }
+        tally::hold_test(number, holder, on);
+    }
     if let Some(value) = body.get("video_gateway") {
         let address = video::gateway_address(value.as_str().ok_or("video_gateway must be text")?)?;
         lock(state()).video_gateway = address;

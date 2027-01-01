@@ -31,6 +31,10 @@ impl Plugin for NdiPlugin {
     /// transmitter.
     ///
     /// Why: an install without transmit rights must not send audio onto the network.
+    /// Keeps the repeats of a held TEST out of the host's log. Why: the page repeats the hold each second.
+    fn quiet_post(&self, path: &str, body: &str) -> bool {
+        path == "/api/ndi" && body.contains("\"test\"") && body.contains("\"holder\"")
+    }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/ndi").then(|| {
             let request = loads_object(body)?;

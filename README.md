@@ -238,6 +238,7 @@ The Tap only controls it over HTTP; none of its code is in the Tap. It is not pa
 | Video lamp | Lit while the gateway's count of frames from the source went up in the last second. |
 | Alignment | The audio stays as it is. Both paths are timed from the sender's timestamps; when the audio path is slower, the gateway delays the video by the difference (20 ms steps, at most 1000 ms, at most one change each 10 s). |
 | Tally | The receiver sends PROGRAM or PREVIEW to the source also for its picture: the tally store holds `program/<video flow>` or `preview/<video flow>`, or the VISION MIXER has a source named `NDI RX <n>` on that bus. |
+| TEST | Shown with a Tap that has it. While the key is held, the receiver sends PROGRAM to its source, to prove that the source sees its tally. The real tally is back when you let go. The page repeats the hold each second; the Tap ends the test by itself 3 seconds after the last repeat, so a closed page cannot leave a tally on. `POST /api/ndi {"test": {"rx": 1, "on": true, "holder": "window-7c1f"}}`; `rx[n].test` in `GET`. |
 
 `GET /api/ndi` gives `rx[n].video {enable, present, flow, width, height, delay_milliseconds, error}` and
 `video_gateway {url, error}`. `POST /api/ndi` takes `{"rx": {"n": 1, "video": true}}` and
